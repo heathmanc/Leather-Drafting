@@ -5,6 +5,21 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Every point snaps, however busy the drawing
+* **A moved piece or a dragged resize grip catches every point of the
+  pieces around it again.** In a drawing with more than 6,000 snap points
+  (an SVG's stitch holes come in as hundreds of little outlines, each with
+  dozens of points), only some of them were targets: every second one past
+  6,000, every sixth past 30,000. As a piece's points run corner,
+  midpoint, corner, midpoint, that could leave a piece none of its corners
+  — a piece's corner dragged up to the one above it snapped only to the
+  middles of the short segments of its curved edge. Which points were left
+  changed whenever anything else was moved, so moving pieces somewhere
+  else sometimes seemed to cure it. Every point is a target now, and a
+  resize grip finds the ones near it as quickly as a moved piece does.
+
 ## 0.4.21 — 2026-11-23
 
 ### Resize from a corner; the aspect lock and Perfect fit work together

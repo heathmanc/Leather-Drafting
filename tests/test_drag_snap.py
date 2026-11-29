@@ -281,3 +281,117 @@ def test_the_reported_pieces_snap_corner_to_corner(qapp):
         finally:
             win.hide()
         tab.transform.x, tab.transform.y = 0.0, 0.0
+
+
+# -- a busy drawing ----------------------------------------------------------
+def _holes(n=140, x0=300.0):
+    """``n`` 1 mm holes as little 24-sided outlines, off to one side -- the
+    way an SVG's stitch holes come in. Each has 49 snap points (its 24
+    corners and 24 midpoints, and its centre), so 140 of them take the
+    drawing well past 6,000."""
+    from leathercad.geometry import Vec2
+    from leathercad.shapes import Polygon
+    out = []
+    for k in range(n):
+        ring = [Vec2(0.5 * math.cos(math.pi * i / 12),
+                     0.5 * math.sin(math.pi * i / 12)) for i in range(24)]
+        out.append(Polygon(points=ring, layer="Cut",
+                           transform=Transform(x=x0 + 4.0 * (k % 20),
+                                               y=4.0 * (k // 20))))
+    return out
+
+
+def _item(c, model):
+    from leathercad_app.items import ShapeItem
+    return next(it for it in c.scene_obj.items()
+                if isinstance(it, ShapeItem) and it.model is model)
+
+
+def _towards(start, end, steps):
+    return [(start[0] + (end[0] - start[0]) * k / steps,
+             start[1] + (end[1] - start[1]) * k / steps)
+            for k in range(1, steps + 1)]
+
+
+def test_in_a_busy_drawing_the_piece_above_keeps_all_its_corners(qapp):
+    """The report: "i'm trying to move the bottom piece up by dragging the
+    upper right corner, it will not snap to anything but arcs on the piece
+    above it" -- in a drawing whose stitch holes had come in from an SVG
+    as 614 little outlines. Past 6,000 snap points the targets were
+    thinned to every Nth one, and as a piece's points run corner,
+    midpoint, corner, midpoint, an even N left the piece above none of
+    its corners: only the middles of the segments its curved top is made
+    of. Which kind a piece lost changed whenever anything else moved."""
+    below = Rectangle(width=60, height=40, layer="Cut",
+                      transform=Transform(0, 0))
+    above = Rectangle(width=60, height=40, layer="Cut",
+                      transform=Transform(x=0, y=60))
+    win, c = _rig(qapp, below, above, *_holes(), centre=(0.0, 40.0))
+    try:
+        assert len(c._snap_index()["pts"]) > 6000
+        targets = {(round(p.x, 6), round(p.y, 6))
+                   for p in c._snap_candidates(exclude=_item(c, below))}
+        assert all((round(p.x, 6), round(p.y, 6)) in targets
+                   for p, _k in _item(c, above).world_snap_nodes_typed())
+        # held by its top right corner (30, 20), the piece below lands on
+        # each corner of the piece above, let go 0.6 mm short of it
+        for aim in ((30.0, 40.0), (-30.0, 40.0), (30.0, 80.0),
+                    (-30.0, 80.0)):
+            grab = (29.0, 19.0)               # the corner is 1 mm up, right
+            _drag(c, grab, _towards(grab, (aim[0] - 1.6, aim[1] - 1.6), 6))
+            assert (below.transform.x + 30.0, below.transform.y + 20.0) == (
+                pytest.approx(aim[0]), pytest.approx(aim[1])), aim
+            below.transform.x, below.transform.y = 0.0, 0.0
+            c.rebuild()
+    finally:
+        win.hide()
+
+
+def _gev(kind, x, y):
+    from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+    e = QGraphicsSceneMouseEvent(kind)
+    e.setScenePos(QPointF(x, y))
+    e.setButton(Qt.LeftButton)
+    e.setButtons(Qt.LeftButton)
+    e.setModifiers(Qt.NoModifier)
+    return e
+
+
+def test_in_a_busy_drawing_a_resize_grip_lands_on_every_point(qapp):
+    """A box's resize grips took their targets from the same thinned list
+    (and looked through every one of them on each move). Here every other
+    point was dropped: the other box kept its corners or its midpoints,
+    whichever the count happened to leave it."""
+    from leathercad_app.items import ResizeHandle
+    box = Rectangle(width=60, height=40, layer="Cut",
+                    transform=Transform(0, 0))
+    other = Rectangle(width=60, height=40, layer="Cut",
+                      transform=Transform(x=80, y=60))
+    win, c = _rig(qapp, box, other, *_holes(), centre=(40.0, 30.0))
+    c.aspect_lock = c.perfect_fit = False
+    try:
+        assert len(c._snap_index()["pts"]) > 6000
+        # the top right grip (30, 20) to 0.6 mm short of each of the other
+        # box's corners and the middles of its sides; the bottom left
+        # corner (-30, -20) stays put
+        for aim in ((50.0, 40.0), (110.0, 40.0), (50.0, 80.0),
+                    (110.0, 80.0), (80.0, 40.0), (110.0, 60.0),
+                    (80.0, 80.0), (50.0, 60.0)):
+            c.scene_obj.clearSelection()
+            _item(c, box).setSelected(True)
+            c.selection_changed()
+            g = next(h for h in c.scene_obj.items()
+                     if isinstance(h, ResizeHandle) and h.grip == (1, 1))
+            p = (g.pos().x(), g.pos().y())
+            g.mousePressEvent(_gev(QEvent.GraphicsSceneMousePress, *p))
+            end = (aim[0] - 0.6, aim[1] - 0.6)
+            for x, y in _towards(p, end, 4):
+                g.mouseMoveEvent(_gev(QEvent.GraphicsSceneMouseMove, x, y))
+            g.mouseReleaseEvent(_gev(QEvent.GraphicsSceneMouseRelease, *end))
+            assert (box.width, box.height) == (
+                pytest.approx(aim[0] + 30.0), pytest.approx(aim[1] + 20.0)), aim
+            box.width, box.height = 60.0, 40.0
+            box.transform.x, box.transform.y = 0.0, 0.0
+            c.rebuild()
+    finally:
+        win.hide()

@@ -715,7 +715,16 @@ class Canvas(QGraphicsView):
 
         Served from the cached index rather than re-deriving every item's nodes:
         that re-derivation was the whole cost of grabbing a piece (~138 ms on a
-        dense import, i.e. a visible hitch on every single drag)."""
+        dense import, i.e. a visible hitch on every single drag).
+
+        Every point is kept, however busy the drawing: a drag buckets them by
+        where they are (_build_snap_grid), so a mouse move looks only at the
+        few near the point it moves. Above 6,000 points they used to be
+        thinned to every Nth, and as a piece's points run corner, midpoint,
+        corner, midpoint, ... an even N left some pieces none of their
+        corners and others none of their midpoints, and which ones changed
+        whenever anything else was moved: a piece dragged up to the one
+        above it snapped only to the middles of that one's curve."""
         excl = exclude if isinstance(exclude, (set, list, tuple)) else {exclude}
         idx = self._snap_index()
         pts = []
@@ -723,11 +732,6 @@ class Canvas(QGraphicsView):
             if it in excl:
                 continue
             pts.extend(p for p, _kind in own)
-        # very busy scenes (dense imports): thin the cache so every mouse-move
-        # scan stays fast; snapping degrades gracefully instead of lagging
-        if len(pts) > 6000:
-            step = len(pts) // 6000 + 1
-            pts = pts[::step]
         return pts
 
     def snap(self, pos: QPointF):
@@ -1870,6 +1874,22 @@ class Canvas(QGraphicsView):
         self._snap_cell = cell
         self._snap_grid = grid
 
+    def _cache_near(self, x: float, y: float, radius: float):
+        """The drag's snap targets (``_snap_cache``) that can be within
+        ``radius`` of (x, y): those in the cells of its grid the circle
+        reaches, or all of them when it has no grid."""
+        grid = self._snap_grid
+        if grid is None:
+            return self._snap_cache or ()
+        cell = self._snap_cell
+        n = max(1, int(math.ceil(radius / cell)))
+        ix, iy = int(x // cell), int(y // cell)
+        out = []
+        for gx in range(ix - n, ix + n + 1):
+            for gy in range(iy - n, iy + n + 1):
+                out.extend(grid.get((gx, gy), ()))
+        return out
+
     def end_move_snap(self) -> None:
         self._restore_group_movability()
         self._group_drag = None
@@ -2040,6 +2060,9 @@ class Canvas(QGraphicsView):
                  + self._all_intersections(exclude=owner))
         self._snap_cache = [c for c in cands
                             if (c.x - start.x()) ** 2 + (c.y - start.y()) ** 2 > 0.25]
+        # bucketed, as a moved piece's are: a busy drawing's every point is
+        # a target, and a scan of them all on each move would lag the grip
+        self._build_snap_grid()
         # the lines it lands on along them: not those it stretches -- a
         # group resize scales the whole group, its own guides with it
         resized = {owner}
@@ -2291,7 +2314,7 @@ class Canvas(QGraphicsView):
         thr = 10.0 / self._zoom
         best = None
         best_d = thr
-        for s in self._snap_cache:
+        for s in self._cache_near(value.x(), value.y(), thr):
             d = ((value.x() - s.x) ** 2 + (value.y() - s.y) ** 2) ** 0.5
             if d < best_d:
                 best_d = d
@@ -2311,6 +2334,7 @@ class Canvas(QGraphicsView):
     def end_node_snap(self) -> None:
         node_drag = self._vertex_snap is not None
         self._snap_cache = None
+        self._snap_grid = None
         self._snap_lines = None
         self._vertex_snap = None
         self._hide_snap_marker()

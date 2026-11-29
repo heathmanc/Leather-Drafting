@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.22 — 2026-11-28
 
 ### Every point snaps, however busy the drawing
 * **A moved piece or a dragged resize grip catches every point of the

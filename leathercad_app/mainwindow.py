@@ -2992,8 +2992,10 @@ class MainWindow(QMainWindow):
             box = QGroupBox("Paper")
             form = QFormLayout(box)
             size = QComboBox()
-            for name, _w, _h in self._PAPER:
-                size.addItem(name)
+            # not ``name``: that's the name to print, and a loop by that
+            # name left it the last paper's -- every PDF was "Custom size"
+            for paper_name, _w, _h in self._PAPER:
+                size.addItem(paper_name)
             size.setCurrentIndex(min(len(self._PAPER) - 1,
                                      max(0, s.value("pdfPaper", 0, type=int))))
             orient = QComboBox()

@@ -165,6 +165,51 @@ def test_a_long_piece_is_tiled_and_shares_its_pages():
                        if b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3]) == 1
 
 
+def test_pieces_lie_as_drawn_when_turning_saves_no_paper():
+    """Pieces that fit on a page either way were turned whenever that let
+    them sit higher on it: a pattern's upright pieces came out sideways
+    for nothing."""
+    W, H = 259.4, 183.9                     # a Letter page's box, landscape
+    tall = [NestPiece(i, [_ring(100 * i, 0, 60, 90)]) for i in range(3)]
+    sheets, unplaced = layout_pages(tall, W, H, overlap=_OV, spacing=4.0,
+                                    pad=2.0)
+    assert not unplaced and len(sheets) == 1
+    assert all(pl.turns == 0 for pl in sheets[0].placements)
+
+
+def test_a_strap_too_long_for_the_page_stays_as_drawn_with_the_rest():
+    """A strap a little longer than a Letter page is wide takes two pages
+    whichever way it lies, so it isn't turned; the other pieces, upright
+    too, share its first page -- not the second, by its tail."""
+    W, H = 259.4, 183.9
+    strap = NestPiece("strap", [_ring(0, 0, 43, 263)])
+    rest = [NestPiece(k, [_ring(200 + 100 * i, 0, w, h)])
+            for i, (k, w, h) in enumerate((("front", 70, 88), ("back", 70, 88),
+                                           ("tab1", 43, 28), ("tab2", 43, 28)))]
+    pieces = [strap] + rest
+    sheets, unplaced = layout_pages(pieces, W, H, overlap=_OV, spacing=4.25,
+                                    pad=2.0)
+    assert not unplaced
+    s, = sheets
+    assert (s.cols, s.rows) == (1, 2)
+    assert all(pl.turns == 0 for pl in s.placements)
+    by_key = {p.key: p for p in pieces}
+    top = (0.0, s.height - H, W, s.height)
+    for pl in s.placements:
+        if pl.key != "strap":
+            assert _inside(_box(_placed(by_key[pl.key], pl)), top, pad=2.0)
+
+
+def test_a_piece_is_turned_when_only_that_fits_it_on_a_page():
+    panel = NestPiece("panel", [_ring(0, 0, 250, 150)])
+    sheets, unplaced = layout_pages([panel], _W, _H, overlap=_OV,
+                                    spacing=8.0, pad=2.0)
+    assert not unplaced
+    s, = sheets
+    assert s.cols == s.rows == 1             # turned, it fits: not tiled
+    assert s.placements[0].turns % 2 == 1
+
+
 def test_smallest_sheet_holds_every_piece():
     pieces = [NestPiece(i, [_ring(0, 0, 40 + 10 * i, 30)]) for i in range(6)]
     w, h = smallest_sheet(pieces, 8.0)

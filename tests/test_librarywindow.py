@@ -988,6 +988,24 @@ def test_the_box_in_the_pdf_options(qapp, tmp_path, monkeypatch):
         _close(win)
 
 
+def test_the_pdf_is_named_after_the_pattern_not_its_paper(qapp, tmp_path,
+                                                         monkeypatch):
+    """The PDF box offered the last paper size on its list, "Custom size",
+    as the pattern's name, whatever the pattern was called: the loop that
+    filled in the paper sizes used the name the box was to show."""
+    win = _main(qapp, tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(QDialog, "exec", lambda dlg: QDialog.Accepted)
+        assert win._print_options("Export PDF (1:1)").title == "Test piece"
+        # a library entry's PDF, by the entry's name
+        assert win._print_options("Make 1:1 PDF", doc=_drawing(),
+                                  name="Melinda").title == "Melinda"
+        # printing, where the print dialog picks the paper, always was right
+        assert win._print_options("Print", paper=False).title == "Test piece"
+    finally:
+        _close(win)
+
+
 def test_a_pattern_is_opened_from_the_library_as_a_copy(qapp, tmp_path,
                                                        monkeypatch):
     from leathercad_app.printing import PrintOptions

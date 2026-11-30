@@ -187,3 +187,130 @@ def test_naming_a_piece_in_properties_labels_it_in_the_pdf(qapp, tmp_path):
         assert "Card slot" in " ".join(_text(path))
     finally:
         win.hide()
+
+
+_LETTER_WIDE = dict(page_w=279.4, page_h=215.9)      # US Letter, landscape
+
+
+def _bag():
+    """A small bag, every piece drawn upright: a strap a little longer than
+    a Letter page is wide, two panels and two tabs."""
+    doc = Document()
+    for name, w, h, x, y in (("Front", 70, 88, 0, 0),
+                             ("Back", 70, 88, 0, -100),
+                             ("Strap", 43, 263, 100, -50),
+                             ("Velcro 1", 43, 28, 0, 80),
+                             ("Velcro 2", 43, 28, 0, 120)):
+        sh = Rectangle(width=w, height=h, corner_radius=4, layer="Cut",
+                       transform=Transform(x=x, y=y),
+                       stitch=StitchSettings(pitch_mm=5.0, inset=4.0))
+        sh.name = name
+        doc.add_shape(sh)
+    return doc
+
+
+def _tab(i):
+    """The ``i``-th tab's name: Tab AA, Tab AB, ... -- no name in another."""
+    return f"Tab {chr(65 + i // 26)}{chr(65 + i % 26)}"
+
+
+def _tabs(n):
+    """``n`` small pieces, each a different one."""
+    doc = Document()
+    for i in range(n):
+        sh = Rectangle(width=30 + i % 7, height=20, layer="Cut",
+                       transform=Transform(x=60 * i, y=0))
+        sh.name = _tab(i)
+        doc.add_shape(sh)
+    return doc
+
+
+def _flat(text):
+    """A page's text with no white space: what's read back from a PDF can
+    break a line inside a word."""
+    return re.sub(r"\s+", "", text)
+
+
+def test_the_pieces_share_a_page_as_drawn_and_only_the_strap_runs_on(qapp):
+    """The pieces used to be turned sideways for no saving -- the strap with
+    them, its tail alone on one page with the rest beside it."""
+    from leathercad_app.printing import PrintOptions, plan
+    p = plan(_bag(), PrintOptions(spacing=4.0, **_LETTER_WIDE))
+    assert p.pattern_pages == 2
+    assert all(pl.turns == 0 for s in p.sheets for pl in s.placements)
+    pages = {part.name: part.pages for part in p.parts}
+    first = pages["Strap"][0]
+    assert pages["Strap"] == [first, first + 1]
+    for name in ("Front", "Back", "Velcro 1", "Velcro 2"):
+        assert pages[name] == [first], name
+
+
+def test_registration_marks_join_the_pages_a_piece_runs_across(qapp):
+    """Where a piece runs on to the next page, marks on the line the pages
+    meet along -- printed on both -- line the pages up; clear of the
+    pieces, and none where nothing runs across."""
+    from leathercad.geometry import point_in_polygon
+    from leathercad_app.printing import (REG_ARM, REG_CLEAR, PrintOptions,
+                                         _page_rect, _ring_dist, _seam_marks,
+                                         plan)
+    p = plan(_bag(), PrintOptions(spacing=4.0, **_LETTER_WIDE))
+    sheet, = [s for s in p.sheets if s.cols * s.rows > 1]
+    joins = _seam_marks(p, sheet)
+    assert [(a, b) for a, b, _pts in joins] == [((0, 0), (1, 0))]
+    (_a, _b, marks), = joins
+    assert len(marks) == 2
+    upper = _page_rect(sheet, p.opts, 0, 0)
+    lower = _page_rect(sheet, p.opts, 1, 0)
+    assert abs(marks[1].x - marks[0].x) > 100.0       # far apart along it
+    for q in marks:
+        assert abs(q.y - lower[3]) < 1e-9             # on the join
+        assert upper[0] < q.x < upper[2]
+        for pl in sheet.placements:
+            for pts, _c, closed in p.parts[pl.key].outlines:
+                ring = [pl.apply(v) for v in pts]
+                assert _ring_dist(q, ring) >= REG_ARM + REG_CLEAR - 1e-9
+                assert not (closed and point_in_polygon(q, ring))
+    # pages tiled as drawn that no piece runs across aren't joined at all
+    apart = Document()
+    for x in (0.0, 400.0):
+        apart.add_shape(Rectangle(width=50, height=30, layer="Cut",
+                                  transform=Transform(x=x, y=0)))
+    p = plan(apart, PrintOptions(nested=False))
+    assert p.sheets[0].cols > 1
+    assert _seam_marks(p, p.sheets[0]) == []
+
+
+def test_every_piece_is_listed_however_many(qapp, tmp_path):
+    """The pieces table stopped at the foot of the first page with "… and 3
+    more" -- on a landscape page even with five pieces. It runs on to the
+    next page now, and the pattern pages are numbered after it."""
+    from leathercad_app.printing import PrintOptions, export_pdf
+    path = str(tmp_path / "tabs.pdf")
+    p = export_pdf(_tabs(40), path, PrintOptions(**_LETTER_WIDE))
+    kinds = [pg.kind for pg in p.pages]
+    n = kinds.count("details")
+    assert n >= 2 and kinds[:n] == ["details"] * n
+    assert _pages(path) == len(p.pages)
+    for part in p.parts:
+        assert part.pages
+        assert all(kinds[k - 1] == "pattern" for k in part.pages)
+    pages = [_flat(t) for t in _text(path)]
+    listed = "".join(pages[:n])
+    assert "more" not in listed
+    assert "Pieces(continued)" in listed
+    for i in range(40):
+        assert _flat(_tab(i)) in listed, _tab(i)
+    for k, t in enumerate(pages, start=1):
+        assert f"Page{k}of{len(pages)}" in t
+
+
+def test_a_list_that_fits_on_a_page_of_its_own_is_not_split(qapp, tmp_path):
+    from leathercad_app.printing import PrintOptions, export_pdf
+    path = str(tmp_path / "tabs.pdf")
+    p = export_pdf(_tabs(20), path, PrintOptions(**_LETTER_WIDE))
+    assert [pg.kind for pg in p.pages[:3]] == ["details", "details", "pattern"]
+    first, second = [_flat(t) for t in _text(path)[:2]]
+    assert "CutSize" not in first and "CutSize" in second
+    assert "continued" not in second
+    for i in range(20):
+        assert _flat(_tab(i)) in second, _tab(i)

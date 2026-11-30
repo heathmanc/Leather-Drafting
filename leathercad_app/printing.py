@@ -17,7 +17,8 @@ Every page has a header (the pattern's name, the designer) and a footer (a
 note such as a copyright line, the scale check, the page number). The first
 page can be a details page: pieces, stitch holes, the largest piece, the
 leather and thread needed, the stitching, squares to check the print's
-scale, and a list of the pieces with the pages they are on.
+scale, and a list of the pieces with the pages they are on -- running on to
+the next page when it doesn't all fit on one.
 
 Rendering is shared between a PDF file (``export_pdf``) and the OS print
 dialog (``render`` onto any ``QPagedPaintDevice``).
@@ -141,6 +142,8 @@ class PrintPlan:
     drawn_pages: int              # what the drawing takes printed as drawn
     unplaced: list = field(default_factory=list)
     title: str = "Pattern"
+    seams: dict = field(default_factory=dict)   # registration marks, a sheet's
+                                                # (by id) once worked out
 
     @property
     def pattern_pages(self) -> int:
@@ -441,6 +444,33 @@ def _text(painter, D, x, y, w, h, text, size_mm, *, bold=False,
     return used.height() / D
 
 
+def _measure(painter, D, w, text, size_mm, *, bold=False, wrap=False):
+    """The height (mm) ``_text`` will take for ``text`` in a box ``w`` mm
+    wide, without drawing it."""
+    painter.setFont(_font(D, size_mm, bold))
+    flags = int(Qt.AlignLeft) | int(Qt.AlignTop) \
+        | (int(Qt.TextWordWrap) if wrap else 0)
+    return painter.boundingRect(QRectF(0, 0, w * D, 1000 * D), flags,
+                                text).height() / D
+
+
+def _nothing(*_a, **_k):
+    return None
+
+
+class _DryRun:
+    """A painter that measures and draws nothing: a page's dry run, to
+    count the pages something takes before the page numbers are given."""
+
+    def __init__(self, painter):
+        self._painter = painter
+
+    def __getattr__(self, name):
+        if name.startswith("draw") or name.startswith("fill"):
+            return _nothing
+        return getattr(self._painter, name)
+
+
 def _mm_in(w: float, h: Optional[float] = None) -> str:
     if h is None:
         return f"{w:.0f} mm ({w / INCH:.2f} in)"
@@ -595,8 +625,10 @@ def _draw_pattern_page(painter, D, plan_, page, page_no_of=None):
     mark_pen = QPen(QColor(150, 150, 150))
     mark_pen.setWidthF(0.15 * D)
     _crop_marks(painter, D, cw, ch, mark_pen)
-    if sheet.cols * sheet.rows > 1 and page_no_of is not None:
-        _overlap_guides(painter, D, plan_, page, page_no_of)
+    if sheet.cols * sheet.rows > 1:
+        if page_no_of is not None:
+            _overlap_guides(painter, D, plan_, page, page_no_of)
+        _draw_seam_marks(painter, D, plan_, page, M)
 
 
 def _overlap_guides(painter, D, plan_, page, page_no_of):
@@ -644,6 +676,148 @@ def _overlap_guides(painter, D, plan_, page, page_no_of):
     if above:
         painter.drawText(QRectF(L * D, T * D, cw * D, ov * D),
                          int(Qt.AlignCenter), f"over page {above}")
+
+
+# registration marks, where a piece runs from one page on to the next
+REG_RING = 3.0      # a mark's circle: its radius (mm)
+REG_ARM = 4.5       # its cross: from the middle to an end (mm)
+REG_CLEAR = 1.5     # kept this far off a piece's lines and holes, past the arms
+REG_WORDS = 20.0    # and this far along the join from the overlap's words
+
+
+def _seam_marks(plan_, sheet) -> list:
+    """The registration marks of a tiled sheet. Where a piece runs from one
+    page on to the next, marks go on the line the two pages join along --
+    the dashed line on the one, the edge of the box on the other -- and are
+    printed on both pages: a circle with a cross, half of it left on the
+    page that's trimmed, so the pages are taped exactly where they belong,
+    along the join as well as across it. Two to a join, towards its ends,
+    clear of the pieces and of the words in the overlap. Pages that no
+    piece runs across get none: they needn't be joined at all.
+
+    Returns ``[(page, next_page, points)]``: the pages as (row, col), the
+    marks' middles in the sheet's frame."""
+    from leathercad.geometry import point_in_polygon
+    o = plan_.opts
+    cw, ch, ov = o.content_w, o.content_h, o.overlap
+    reach = REG_ARM + REG_CLEAR
+
+    def away(p, box):                   # too far from ``box`` to matter
+        return (p.x < box[0] - reach or p.x > box[2] + reach
+                or p.y < box[1] - reach or p.y > box[3] + reach)
+
+    placed = []                         # (box, outlines, holes) of each piece
+    for pl in sheet.placements:
+        part = plan_.parts[pl.key]
+        box = _placed_box(part, pl)
+        if box is None:
+            continue
+        rings = []
+        for pts, _c, closed in part.outlines:
+            if len(pts) >= 2:
+                ring = [pl.apply(p) for p in pts]
+                rings.append((ring, closed,
+                              (min(q.x for q in ring), min(q.y for q in ring),
+                               max(q.x for q in ring), max(q.y for q in ring))))
+        holes = [(pl.apply(h.point), _hole_reach(st))
+                 for res, st, _c in part.stitches for h in res.holes]
+        placed.append((box, rings, holes))
+    near: list = []                     # the pieces by the join in hand
+
+    def free(p, inside_ok):
+        for box, rings, holes in near:
+            if away(p, box):
+                continue
+            for pts, closed, ring_box in rings:
+                if away(p, ring_box):
+                    continue            # not near this one, nor inside it
+                if _ring_dist(p, pts) < reach:
+                    return False
+                if closed and not inside_ok and point_in_polygon(p, pts):
+                    return False
+            if any((q - p).length() < reach + r for q, r in holes):
+                return False
+        return True
+
+    out = []
+    for r in range(sheet.rows):
+        for c in range(sheet.cols):
+            here = _page_rect(sheet, o, r, c)
+            for r2, c2 in ((r, c + 1), (r + 1, c)):
+                if r2 >= sheet.rows or c2 >= sheet.cols:
+                    continue
+                there = _page_rect(sheet, o, r2, c2)
+                if not any(_meets(b, here) and _meets(b, there)
+                           for b, _rings, _holes in placed):
+                    continue
+                if c2 > c:      # side by side: the join runs up the page
+                    lo = here[1] + (ov if r + 1 < sheet.rows else 0.0)
+                    hi = here[3] - (ov if r > 0 else 0.0)
+                    words = here[3] - ch / 2.0
+                    line = there[0]
+
+                    def at(t, line=line):
+                        return Vec2(line, t)
+                else:           # one over the other: the join runs across
+                    lo = here[0] + (ov if c > 0 else 0.0)
+                    hi = here[2] - (ov if c + 1 < sheet.cols else 0.0)
+                    words = here[0] + cw / 2.0
+                    line = there[3]
+
+                    def at(t, line=line):
+                        return Vec2(t, line)
+                a, b = at(lo), at(hi)
+                near[:] = [pc for pc in placed
+                           if pc[0][0] - reach <= max(a.x, b.x)
+                           and min(a.x, b.x) <= pc[0][2] + reach
+                           and pc[0][1] - reach <= max(a.y, b.y)
+                           and min(a.y, b.y) <= pc[0][3] + reach]
+                spots, t = [], lo + 10.0
+                while t <= hi - 10.0 + 1e-9:
+                    if abs(t - words) >= REG_WORDS:
+                        spots.append(t)
+                    t += 2.0
+                got: list = []
+                for want in (lo + 0.2 * (hi - lo), lo + 0.8 * (hi - lo)):
+                    # the clear spot nearest the one wanted, off the pieces
+                    # if there's one, else on one away from its lines
+                    order = sorted((t for t in spots
+                                    if all(abs(t - g) >= 25.0 for g in got)),
+                                   key=lambda t: abs(t - want))
+                    for inside_ok in (False, True):
+                        t = next((t for t in order
+                                  if free(at(t), inside_ok)), None)
+                        if t is not None:
+                            got.append(t)
+                            break
+                if got:
+                    out.append(((r, c), (r2, c2), [at(t) for t in sorted(got)]))
+    return out
+
+
+def _draw_seam_marks(painter, D, plan_, page, M):
+    """This page's registration marks (``_seam_marks``, worked out once a
+    sheet), drawn whole -- the half outside its box is trimmed off with
+    the margin."""
+    here = (page.row, page.col)
+    key = id(page.sheet)
+    if key not in plan_.seams:
+        plan_.seams[key] = _seam_marks(plan_, page.sheet)
+    pen = QPen(QColor(30, 30, 30))
+    pen.setWidthF(0.2 * D)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    ring, arm = REG_RING * D, REG_ARM * D
+    for a, b, points in plan_.seams[key]:
+        if here not in (a, b):
+            continue
+        for p in points:
+            c = M(p)
+            painter.drawEllipse(c, ring, ring)
+            painter.drawLine(QPointF(c.x() - arm, c.y()),
+                             QPointF(c.x() + arm, c.y()))
+            painter.drawLine(QPointF(c.x(), c.y() - arm),
+                             QPointF(c.x(), c.y() + arm))
 
 
 def _hole_size(st) -> str:
@@ -859,13 +1033,37 @@ def _draw_layout(painter, D, plan_, layout, number, bx, by, bw, bh):
                                 2 * size * D), int(Qt.AlignCenter), f"{n}")
 
 
-def _details(painter, D, plan_, doc):
-    """The first page: what the pattern is and what it takes to make."""
+def _details(painter, D, plan_, doc, layout, turn_page) -> int:
+    """The details page: what the pattern is and what it takes to make. It
+    runs on to another page when it doesn't all fit on one, so that every
+    piece is in the table however many there are -- the table used to stop
+    at the foot of the page with "… and 3 more", on a landscape page even
+    with five pieces. A table that fits on a page of its own isn't split:
+    it starts the next page instead.
+
+    ``layout`` is the cutting layout (``_cutting_layout``), or None;
+    ``turn_page()`` ends a page and starts the next. Returns how many
+    pages it took."""
     from leathercad.estimate import MM2_PER_SQFT, estimate_project
     o = plan_.opts
     x, w = MARGIN_X + 2.0, o.content_w - 4.0
-    y = MARGIN_TOP + 3.0
+    top = MARGIN_TOP + 3.0
+    y = top
     bottom = MARGIN_TOP + o.content_h - 2.0
+    pages = 1
+
+    def new_page():
+        nonlocal y, pages
+        turn_page()
+        pages += 1
+        y = top
+
+    def room(need):
+        """``need`` mm more on this page, or on to the next -- unless this
+        one has nothing on it yet."""
+        if y + need > bottom + 1e-6 and y > top + 1e-6:
+            new_page()
+
     y += _text(painter, D, x, y, w, 14, plan_.title, 8.0, bold=True,
                wrap=True) + 1.0
     if o.designer:
@@ -893,7 +1091,6 @@ def _details(painter, D, plan_, doc):
 
     # the cutting layout, beside the squares when there's room
     table, number = _piece_rows(plan_.parts)
-    layout = _cutting_layout(plan_, doc)
     beside = w - 95.0 >= 55.0
     if layout is not None and beside:
         lx = x + 95.0
@@ -943,60 +1140,93 @@ def _details(painter, D, plan_, doc):
     pp = plan_.pattern_pages
     rows.append(("Pattern pages", f"{pp} ({_num(o.page_w)} × {_num(o.page_h)} mm"
                  f" paper){', nested' if o.nested else ''}"))
-    y += _text(painter, D, x, y, w, 7, "Pattern details", 4.6, bold=True) + 1.5
     label_w = 44.0
-    for label, value in rows:
-        if y > bottom - 6:
-            break
+    tall = [max(5.0, _measure(painter, D, w - label_w, value, 3.3,
+                              wrap=True) + 1.0) for _label, value in rows]
+    room(_measure(painter, D, w, "Pattern details", 4.6, bold=True) + 1.5
+         + (tall[0] if tall else 0.0))
+    y += _text(painter, D, x, y, w, 7, "Pattern details", 4.6, bold=True) + 1.5
+    for (label, value), h in zip(rows, tall):
+        room(h)
         _text(painter, D, x, y, label_w, 6, label, 3.3, bold=True)
-        y += max(5.0, _text(painter, D, x + label_w, y, w - label_w, 12, value,
-                            3.3, wrap=True) + 1.0)
+        _text(painter, D, x + label_w, y, w - label_w, 12, value, 3.3,
+              wrap=True)
+        y += h
     if any(s.cols * s.rows > 1 for s in plan_.sheets):
+        note = ("Large pieces are tiled over several pages; each page's "
+                "header says which row and column it is. Trim the left and "
+                "top edges of a page along its box, lay it over the page "
+                "to its left (or above) so its box edge meets the dashed "
+                "line and the registration marks (a circle with a cross) "
+                "line up, and tape. The pages overlap by "
+                f"{_num(o.overlap)} mm and each overlap names the page "
+                "that joins there.")
+        room(1.0 + _measure(painter, D, w, note, 3.0, wrap=True))
         y += 1.0
-        y += _text(painter, D, x, y, w, 16,
-                   "Large pieces are tiled over several pages; each page's "
-                   "header says which row and column it is. Trim the left and "
-                   "top edges of a page along its box, lay it over the page "
-                   "to its left (or above) so its box edge meets the dashed "
-                   "line, and tape. The pages overlap by "
-                   f"{_num(o.overlap)} mm and each overlap names the page "
-                   "that joins there.", 3.0, wrap=True,
+        y += _text(painter, D, x, y, w, 16, note, 3.0, wrap=True,
                    color=QColor(80, 80, 80)) + 2.0
-    if layout is not None and not beside and bottom - y > 50.0:
+    if layout is not None and not beside:
+        caption = "Cutting layout (not to scale)"
+        room(2.0 + _measure(painter, D, w, caption, 3.3, bold=True) + 1.0
+             + 50.0)
         y += 2.0
-        y += _text(painter, D, x, y, w, 6, "Cutting layout (not to scale)",
-                   3.3, bold=True) + 1.0
-        tall = min(70.0, bottom - y - 24.0)
-        _draw_layout(painter, D, plan_, layout, number, x, y, w, tall)
-        y += tall + 2.0
+        y += _text(painter, D, x, y, w, 6, caption, 3.3, bold=True) + 1.0
+        high = min(70.0, bottom - y - 24.0)
+        if high > 10.0:
+            _draw_layout(painter, D, plan_, layout, number, x, y, w, high)
+            y += high + 2.0
 
     # the pieces
-    y += 3.0
-    if y > bottom - 12 or not table:
-        return
-    y += _text(painter, D, x, y, w, 7, "Pieces", 4.6, bold=True) + 1.5
+    if not table:
+        return pages
     cols = [(0.0, 8.0, "#"), (8.0, 66.0, "Piece"), (74.0, 12.0, "Cut"),
             (86.0, 56.0, "Size"), (142.0, 16.0, "Holes"),
             (158.0, max(18.0, w - 158.0), "Page")]
-    for cx, cw_, head in cols:
-        _text(painter, D, x + cx, y, cw_, 6, head, 3.1, bold=True)
-    y += 5.0
-    for i, (part, many, pages) in enumerate(table):
-        if y > bottom - 5:
-            left = len(table) - i
-            _text(painter, D, x, y, w, 6, f"… and {left} more", 3.1,
-                  color=QColor(90, 90, 90))
-            break
+    row_h, last_h = 4.6, 5.0          # a row's pitch; the room the last needs
+
+    def heading(text):
+        nonlocal y
+        y += _text(painter, D, x, y, w, 7, text, 4.6, bold=True) + 1.5
+        for cx, cw_, head in cols:
+            _text(painter, D, x + cx, y, cw_, 6, head, 3.1, bold=True)
+        y += 5.0
+
+    y += 3.0
+    head_h = _measure(painter, D, w, "Pieces", 4.6, bold=True) + 1.5 + 5.0
+    whole = head_h + row_h * (len(table) - 1) + last_h
+    if y + whole > bottom + 1e-6 and top + whole <= bottom:
+        new_page()                    # it all fits on the next page
+    else:
+        room(head_h + last_h)         # the heading never ends a page alone
+    heading("Pieces")
+    for i, (part, many, pages_on) in enumerate(table):
+        if y + last_h > bottom + 1e-6:
+            new_page()
+            heading("Pieces (continued)")
         pw, ph = part.size()
-        pages = sorted(pages)
-        where = (f"{pages[0]}" if len(pages) == 1 else
-                 f"{pages[0]}–{pages[-1]}" if pages == list(range(pages[0], pages[-1] + 1))
-                 else ", ".join(map(str, pages))) if pages else ""
+        pages_on = sorted(pages_on)
+        where = (f"{pages_on[0]}" if len(pages_on) == 1 else
+                 f"{pages_on[0]}–{pages_on[-1]}"
+                 if pages_on == list(range(pages_on[0], pages_on[-1] + 1))
+                 else ", ".join(map(str, pages_on))) if pages_on else ""
         cells = [f"{i + 1}", part.name, f"{many}", _mm_in(pw, ph),
                  f"{part.holes}", where]
         for (cx, cw_, _h), text in zip(cols, cells):
             _text(painter, D, x + cx, y, cw_, 6, text, 3.1)
-        y += 4.6
+        y += row_h
+    return pages
+
+
+def _details_pages(plan_, took: int) -> None:
+    """Make the plan's details ``took`` pages long: the pattern pages after
+    them move on, and the page numbers the pieces are on with them."""
+    have = sum(1 for pg in plan_.pages if pg.kind == "details")
+    more = took - have
+    if more <= 0:
+        return
+    plan_.pages[have:have] = [Page("details") for _ in range(more)]
+    for part in plan_.parts:
+        part.pages = [n + more for n in part.pages]
 
 
 def render(device, doc, opts: Optional[PrintOptions] = None) -> PrintPlan:
@@ -1007,25 +1237,47 @@ def render(device, doc, opts: Optional[PrintOptions] = None) -> PrintPlan:
     D = device.resolution() / 25.4        # device dots per mm (painter not scaled)
     painter = QPainter(device)
     painter.setRenderHint(QPainter.Antialiasing, True)
+    layout = None
+    if opts.details:
+        # the details take as many pages as they run to, and every page
+        # number after them depends on that: a dry run counts them first
+        layout = _cutting_layout(p, doc)
+        painter.save()
+        took = _details(_DryRun(painter), D, p, doc, layout, _nothing)
+        painter.restore()
+        _details_pages(p, took)
     total = len(p.pages)
     page_no_of = {(id(pg.sheet), pg.row, pg.col): n
                   for n, pg in enumerate(p.pages, start=1)
                   if pg.kind == "pattern"}
-    for n, page in enumerate(p.pages, start=1):
-        if n > 1:
+    n = 0
+
+    def start_page():
+        nonlocal n
+        if n:
             device.newPage()
-        tile = ""
+        n += 1
+
+    def turn_details():               # a details page is full: the next one
+        _decorate(painter, D, p, n, total, scale=False)
+        start_page()
+
+    for i, page in enumerate(p.pages):
         if page.kind == "details":
-            _details(painter, D, p, doc)
-        else:
-            _draw_pattern_page(painter, D, p, page, page_no_of)
-            sheet = page.sheet
-            if sheet.cols * sheet.rows > 1:
-                tag = f"Sheet {page.sheet_no} · " if page.sheet_no else ""
-                tile = (f"{tag}row {page.row + 1} of {sheet.rows}, "
-                        f"column {page.col + 1} of {sheet.cols}")
-        _decorate(painter, D, p, n, total, tile=tile,
-                  scale=page.kind != "details")
+            if i == 0:                # the rest are the pages it runs on to
+                start_page()
+                _details(painter, D, p, doc, layout, turn_details)
+                _decorate(painter, D, p, n, total, scale=False)
+            continue
+        start_page()
+        _draw_pattern_page(painter, D, p, page, page_no_of)
+        tile = ""
+        sheet = page.sheet
+        if sheet.cols * sheet.rows > 1:
+            tag = f"Sheet {page.sheet_no} · " if page.sheet_no else ""
+            tile = (f"{tag}row {page.row + 1} of {sheet.rows}, "
+                    f"column {page.col + 1} of {sheet.cols}")
+        _decorate(painter, D, p, n, total, tile=tile)
     painter.end()
     return p
 

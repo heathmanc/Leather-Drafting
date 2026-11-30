@@ -5,6 +5,35 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### A 1:1 PDF that makes sense
+* **The PDF is named after your pattern again.** Export PDF and the
+  library's Make 1:1 PDF filled the pattern's name in as "Custom size" —
+  the last paper size on the box's list — whatever the pattern was called,
+  so unless you typed over it every page's header and the details page
+  said "Custom size". It has been doing that since 0.4.13.
+* **Every piece is in the pieces table.** The table stopped at the foot of
+  the details page with "… and 3 more", leaving the rest out; on a
+  landscape page that happened with only five pieces, while the cutting
+  layout above still numbered all of them. A table that doesn't fit now
+  goes on the next page: whole, when it fits on a page of its own,
+  otherwise carried on under "Pieces (continued)". The pattern pages are
+  numbered after it, and the table's Page column with them.
+* **Pieces print the way you drew them.** "Turn pieces 90° where that
+  saves paper" turned pieces even when it saved none, whenever turning let
+  one sit higher on the page, so a pattern of upright pieces came out on
+  its side. A long strap lay sideways across two pages, the other pieces
+  crowded on the second beside its tail. A piece is now turned only when it
+  won't fit on a page otherwise, or when turning takes fewer pages.
+* **Registration marks where a piece runs onto another page.** Each join
+  that a piece crosses gets two marks, a circle with a cross, on the line
+  where the pages meet. Each mark is printed on both pages, and half of it
+  stays on the page you trim, so you can line the pages up along the join
+  as well as across it before you tape. Pages that no piece crosses get
+  none, because they don't need joining. The details page's note says to
+  match them.
+
 ## 0.4.22 — 2026-11-28
 
 ### Every point snaps, however busy the drawing

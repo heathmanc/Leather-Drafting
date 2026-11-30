@@ -29,7 +29,8 @@ cancelled.
 the slots inside it, the holes, seams, lettering and fold lines on a piece.
 ``layout_pages`` lays pieces out on printer pages: every piece that fits on
 a page is printed whole on one page, and pieces too big for a page are
-tiled across as few pages as possible, sharing them with whatever else fits.
+tiled across as few pages as possible, sharing them with whatever else fits;
+a piece is turned only where that saves paper.
 """
 
 from __future__ import annotations
@@ -477,11 +478,13 @@ class Packer:
         return best
 
     def place(self, pieces: Sequence[NestPiece], progress=None, order=None,
-              prefer: str = "row"):
+              prefer: str = "row", sparing: bool = False):
         """Place as many of ``pieces`` as fit. Returns (placements,
         unplaced_keys). ``order``: a sort key for the pieces, or None for
         biggest first; ``prefer``: fill row by row ("row") or column by
-        column ("col"). ``progress(done, total)`` is called before each
+        column ("col"); ``sparing``: a piece that may turn is turned only
+        when it doesn't fit as it is, instead of whichever way finds the
+        better spot. ``progress(done, total)`` is called before each
         piece; returning False raises ``NestCancelled``."""
         if not self.ok:
             return [], [p.key for p in pieces]
@@ -509,6 +512,8 @@ class Packer:
                 rank = (ox, row) if prefer == "col" else (row, ox)
                 if best is None or rank < best[0]:
                     best = (rank, oy, ox, k, mask, mx0, my0)
+                if sparing:
+                    break                 # the first way it fits: as it is
             if best is None:
                 unplaced.append(piece.key)
                 continue
@@ -1137,17 +1142,72 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
 
     A piece that fits on a page is printed whole on one page. A piece too
     big for one gets a grid of pages tiled with ``overlap`` (as few pages as
-    it can, turned if that takes fewer); other big pieces share a grid when
-    they fit in its spare room, and so do small ones -- kept off the strips
-    where its pages overlap, so each is still whole on one page. What's left
-    fills pages one at a time.
+    it can); other big pieces share a grid when they fit in its spare room,
+    and so do small ones -- kept off the strips where its pages overlap, so
+    each is still whole on one page. What's left fills pages one at a time.
+
+    A piece that may turn is turned only where that saves paper: the pieces
+    lie as drawn, one turned only when it won't otherwise fit (on its page,
+    or on as few tiled pages), and a layout free to turn any piece whichever
+    way finds it the better spot is tried as well and kept if it takes fewer
+    pages. Turned freely, the pieces of a pattern that fitted either way
+    came out sideways for nothing, a long strap with them.
 
     Returns ``(sheets, unplaced_keys)``; each sheet's placements put the
     pieces in that sheet's own frame. Piece keys must be hashable."""
+    masks: dict = {}
+    sparing = _layout_pages(pieces, content_w, content_h, overlap, spacing,
+                            pad, masks, sparing=True)
+    if not any(p.allow_rotate for p in pieces):
+        return sparing
+    free = _layout_pages(pieces, content_w, content_h, overlap, spacing, pad,
+                         masks, sparing=False)
+    by_key = {p.key: p for p in pieces}
+
+    def cost(got):
+        sheets, unplaced = got
+        return (len(unplaced),
+                _pages_taken(sheets, by_key, content_w, content_h, overlap))
+    return free if cost(free) < cost(sparing) else sparing
+
+
+def _pages_taken(sheets, by_key, content_w: float, content_h: float,
+                 overlap: float) -> int:
+    """The pages ``sheets`` print: each page of a tiled grid that has
+    something on it (an empty one is left out)."""
+    step_w = max(1.0, content_w - overlap)
+    step_h = max(1.0, content_h - overlap)
+    n = 0
+    for s in sheets:
+        if s.cols * s.rows == 1:
+            n += 1
+            continue
+        boxes = []
+        for pl in s.placements:
+            b = _bbox(by_key[pl.key].outlines)
+            pts = [pl.apply(Vec2(x, y)) for x in (b[0], b[2])
+                   for y in (b[1], b[3])]
+            boxes.append((min(p.x for p in pts), min(p.y for p in pts),
+                          max(p.x for p in pts), max(p.y for p in pts)))
+        for r in range(s.rows):
+            for c in range(s.cols):
+                x0, top = c * step_w, s.height - r * step_h
+                if any(b[0] < x0 + content_w - 1e-6 and x0 < b[2] - 1e-6
+                       and b[1] < top - 1e-6 and top - content_h < b[3] - 1e-6
+                       for b in boxes):
+                    n += 1
+    return n
+
+
+def _layout_pages(pieces, content_w, content_h, overlap, spacing, pad, masks,
+                  *, sparing: bool):
+    """One layout for ``layout_pages``: with ``sparing``, a piece is turned
+    only when it won't fit as it is -- a big one's grid of pages turned
+    only if that takes fewer pages -- else whichever way places it better
+    (a big one's grid with the fewest pages, then the fewest rows)."""
     cell = cell_for_gap(spacing)
     step_w = max(1.0, content_w - overlap)
     step_h = max(1.0, content_h - overlap)
-    masks: dict = {}
 
     def packer(sheet: PageSheet) -> Packer:
         half = spacing / 2.0
@@ -1181,10 +1241,10 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
         w, h = size(p)
         shapes = [(w, h)] + ([(h, w)] if p.allow_rotate else [])
         best = None
-        for ww, hh in shapes:
+        for turned, (ww, hh) in enumerate(shapes):
             cols = _tiles(ww + 2 * pad + 2 * cell, content_w, overlap)
             rows = _tiles(hh + 2 * pad + 2 * cell, content_h, overlap)
-            rank = (cols * rows, rows)
+            rank = (cols * rows, turned if sparing else rows)
             if best is None or rank < best[0]:
                 best = (rank, cols, rows, ww, hh)
         _rank, cols, rows, ww, hh = best
@@ -1192,7 +1252,7 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
             sheet = PageSheet(cols, rows, content_w + (cols - 1) * step_w,
                               content_h + (rows - 1) * step_h)
             pk = packer(sheet)
-            pl, _un = pk.place([p])
+            pl, _un = pk.place([p], sparing=sparing)
             if pl:
                 sheet.placements += pl
                 return sheet, pk
@@ -1204,7 +1264,7 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
 
     for p in big:
         for sheet, pk in grids:
-            pl, _un = pk.place([p])
+            pl, _un = pk.place([p], sparing=sparing)
             if pl:
                 sheet.placements += pl
                 break
@@ -1225,7 +1285,7 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
         for r in range(1, sheet.rows):
             y = sheet.height - r * step_h
             pk.block_rect(-1e9, y - overlap, 1e9, y)
-        pl, un = pk.place(remaining)
+        pl, un = pk.place(remaining, sparing=sparing)
         sheet.placements += pl
         left = set(un)
         remaining = [p for p in remaining if p.key in left]
@@ -1233,7 +1293,7 @@ def layout_pages(pieces: Sequence[NestPiece], content_w: float,
     pages: List[PageSheet] = []
     while remaining:
         sheet = PageSheet(1, 1, content_w, content_h)
-        pl, un = packer(sheet).place(remaining)
+        pl, un = packer(sheet).place(remaining, sparing=sparing)
         if not pl:
             unplaced += [p.key for p in remaining]
             break

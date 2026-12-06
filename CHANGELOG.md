@@ -5,6 +5,21 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Back-to-back symmetry reads a piece as it lies
+* **Each flip is named the way the piece lies in the drawing.** *Edit →
+  Check back-to-back symmetry* named its flips for the piece as first
+  drawn. Turn a piece a quarter turn and "left ↔ right" and "top ↔ bottom"
+  swapped, so a pocket symmetric left to right read as symmetric top to
+  bottom instead. A half turn was always fine.
+* **Holes that have slid off centre are caught.** The flip is now taken
+  about the middle of the piece's outline, not the middle of its holes.
+  Holes that had all moved a little to one side, so a turned-over twin's
+  holes miss by twice that, used to pass as symmetric.
+* The tip says which *Stitching → Symmetry* setting fixes which flip, and
+  for holes attached to a piece it says Symmetry can't move them.
+
 ## 0.4.25 — 2026-12-06
 
 ### Holes round a slot only where it's cut out of a piece

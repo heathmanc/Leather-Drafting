@@ -7965,8 +7965,14 @@ class Canvas(QGraphicsView):
 
     # -- ungroup: shape/seam stitching -> individual holes -------------
     def symmetry_report_selected(self) -> str:
-        """Report whether the selected shape's holes are flip-symmetric (so a
-        flipped piece lines up back-to-back). Checked in the piece's own frame."""
+        """Report whether the selected shape's holes are flip-symmetric, so
+        a piece cut twice, one turned over, lines up back-to-back: each hole
+        has a partner where the flip puts it. The flip is about the piece's
+        own axes through the middle of its OUTLINE -- taken about the middle
+        of the holes, holes that had all slid off centre together passed --
+        and each flip is named as the piece lies in the drawing: turned a
+        quarter turn, its own left-right flip reads top to bottom (it was
+        named for the piece as first drawn, whichever way it was turned)."""
         shapes = [it for it in self.selected_items() if isinstance(it, ShapeItem)]
         if len(shapes) != 1:
             return "Select a single shape with stitching to check."
@@ -7981,19 +7987,30 @@ class Canvas(QGraphicsView):
             return "This shape has no stitch holes to check."
         if not local:
             return "This shape has no stitch holes to check."
+        outline = sh.local_path().flatten() or local
+        xs = [p.x for p in outline]
+        ys = [p.y for p in outline]
+        mid = Vec2((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+        # its own upright axis lies across the drawing a quarter turn round
+        across = 45.0 < sh.transform.rotation % 180.0 < 135.0
+        lr, tb = ("horizontal", "vertical") if across else ("vertical",
+                                                             "horizontal")
 
         def line(axis, label):
-            ok, off, un = flip_symmetry(local, axis)
+            ok, off, un = flip_symmetry(local, axis, mid)
             if ok:
                 return f"• {label}: SYMMETRIC ✓"
             return (f"• {label}: not symmetric — {un} of {len(local)} holes off "
                     f"by up to {U.fmt(off)}")
 
+        tip = ("These holes are attached to the piece, so Stitching → "
+               "Symmetry can't move them." if sh.baked_holes else
+               f"Tip: set Stitching → Symmetry to force it ({lr} for left ↔ "
+               f"right, {tb} for top ↔ bottom), if the shape itself is "
+               "symmetric about that axis.")
         return (f"Back-to-back / flip symmetry ({len(local)} holes):\n\n"
-                + line("vertical", "Flip left ↔ right") + "\n"
-                + line("horizontal", "Flip top ↔ bottom") + "\n\n"
-                "Tip: set Stitching → Symmetry to force it, if the shape itself "
-                "is symmetric about that axis.")
+                + line(lr, "Flip left ↔ right") + "\n"
+                + line(tb, "Flip top ↔ bottom") + "\n\n" + tip)
 
     def _shape_world_holes(self, sh):
         """(StitchResult in world coords, style) for a shape's current holes,

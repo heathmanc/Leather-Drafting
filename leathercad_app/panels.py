@@ -89,8 +89,11 @@ _TIPS = {
               "one of the presets."),
     "inset": ("How far the stitch line sits in from the cut edge. The holes "
               "follow the true offset of the outline, so a rounded corner "
-              "stays concentric. Closed outlines only — a drawn seam or an "
-              "open path IS the stitch line."),
+              "stays concentric. Type a negative number for an outset: the "
+              "stitch line runs that far OUTSIDE the outline — round a belt "
+              "loop slot or any cutout, with the holes in the leather around "
+              "it. Closed outlines only — a drawn seam or an open path IS "
+              "the stitch line."),
     "fit": ("Fit to corners & ends: the pitch is nudged to the nearest "
             "whole-hole count so a hole lands on every corner and both ends "
             "(check the readout for how far it moved).\n"
@@ -105,7 +108,8 @@ _TIPS = {
     "rows": ("2 (double) adds a second row of holes for a saddle-stitched "
              "strap, rung-aligned along the straights. On a closed outline "
              "the fitted row stays at the inset and the second row sits the "
-             "row spacing further in; a drawn seam gets a row either side. "
+             "row spacing further in (further out round an outset); a drawn "
+             "seam gets a row either side. "
              "Where the inner row would pinch at a corner it is thinned, "
              "never closer than ¾ of the pitch."),
     "row_spacing": "Distance between the two rows.",
@@ -310,7 +314,7 @@ class PropertiesPanel(QWidget):
         self.pitch = _spin(0.5, 50, 0.05, _GEOM_DECIMALS)
         self.hole_dia_combo = NoWheelComboBox()
         self._build_dia_combo()
-        self.inset = _spin(0.0, 100, 0.5, _GEOM_DECIMALS)
+        self.inset = _spin(-100, 100, 0.5, _GEOM_DECIMALS)   # < 0: an outset
         # Two fits, because only two exist: the engine reads the path's own
         # closedness, so the old 'endpoints' / 'closed' entries were the same
         # thing as 'auto' on every shape (they still load as 'auto').
@@ -603,7 +607,8 @@ class PropertiesPanel(QWidget):
                 self.g_stitch.setTitle("Stitching")
                 st = sh.stitch
                 self.g_stitch.setChecked(bool(st and st.enabled))
-                self._load_stitch(st or StitchSettings(enabled=False))
+                # (shows what ticking Stitching gives: a slot, an outset)
+                self._load_stitch(st or self._fresh_stitch(sh, enabled=False))
         else:  # StitchLine
             st = it.line.settings
             self.g_stitch.setTitle("Seam stitching")
@@ -762,6 +767,20 @@ class PropertiesPanel(QWidget):
                     self.edges_label.setText(f"{sum(flags)} of {len(flags)}")
                     show = True
         self._stitch_form.setRowVisible(self.edges_row, show)
+
+    def _fresh_stitch(self, sh, enabled: bool = True) -> StitchSettings:
+        """The stitching a shape with none starts with when Stitching is
+        ticked. A slot is cut out of a piece, so its holes go in the leather
+        round it: it starts with the new-shape stitching (your iron) at an
+        outset as far out as new shapes are stitched in. Anything else
+        starts with the built-in stitching, as it always has."""
+        from leathercad.perfectfit import is_slot
+        if is_slot(sh):
+            st = self.canvas._default_stitch()
+            st.inset = -abs(float(st.inset or 0.0))
+            st.enabled = enabled
+            return st
+        return StitchSettings(enabled=enabled)
 
     def _load_stitch(self, st: StitchSettings):
         self.pitch.setValue(st.pitch_mm)
@@ -960,13 +979,13 @@ class PropertiesPanel(QWidget):
                 if self.g_stitch in self._dirty and not sh.baked_holes:
                     if self.g_stitch.isChecked():
                         if sh.stitch is None:
-                            sh.stitch = StitchSettings()
+                            sh.stitch = self._fresh_stitch(sh)
                         sh.stitch.enabled = True
                     elif sh.stitch is not None:
                         sh.stitch.enabled = False
                 target = sh.stitch
                 if target is None and self._stitch_dirty():
-                    target = sh.stitch = StitchSettings(enabled=False)
+                    target = sh.stitch = self._fresh_stitch(sh, enabled=False)
             elif isinstance(it, StitchLineItem):
                 target = it.line.settings
             else:
@@ -1093,7 +1112,7 @@ class PropertiesPanel(QWidget):
             self._apply_shape_geometry(sh)
             if self.g_stitch.isChecked():
                 if sh.stitch is None:
-                    sh.stitch = StitchSettings()
+                    sh.stitch = self._fresh_stitch(sh)
                 self._write_stitch(sh.stitch)
                 sh.stitch.enabled = True
             elif sh.stitch is not None:

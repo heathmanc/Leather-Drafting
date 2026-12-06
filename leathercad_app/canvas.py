@@ -4206,7 +4206,12 @@ class Canvas(QGraphicsView):
 
         if kind == "rect":
             size = f"{ln(2 * fit.hx, False)} × {ln(2 * fit.hy)}"
-            if fit.corner_gaps:
+            if (fit.corner_gaps and fit.corner_radius is not None
+                    and min(fit.hx, fit.hy) <= fit.corner_radius + 1e-6):
+                # a slot: two round ends, each two corners
+                size += (f" slot, round ends ({2 * fit.corner_gaps} gaps "
+                         "round each)")
+            elif fit.corner_gaps:
                 each = "gap" if fit.corner_gaps == 1 else "gaps"
                 size += (f", corners R {ln(fit.corner_radius)} "
                          f"({fit.corner_gaps} {each} each)")
@@ -4216,8 +4221,11 @@ class Canvas(QGraphicsView):
             size = f"ø {ln(2 * fit.hx)}"
         else:
             size = f"{ln(2 * fit.hx, False)} × {ln(2 * fit.hy)} oval"
+        inset = float(st.inset or 0.0)
+        edge = (f"at a {ln(-inset)} outset" if inset < 0
+                else f"at a {ln(inset)} inset")
         return (f"Perfect fit: {size} · {fit.holes} holes, every gap "
-                f"{ln(st.pitch_mm)} at a {ln(st.inset)} inset")
+                f"{ln(st.pitch_mm)} {edge}")
 
     def perfect_fit_selected(self) -> None:
         """Edit > Snap to perfect fit: each selected stitched rectangle,
@@ -4279,7 +4287,7 @@ class Canvas(QGraphicsView):
         st = self._default_stitch()
         if st is None or not st.enabled or not st.pitch_mm > 0:
             return b, None
-        p, i = float(st.pitch_mm), max(0.0, float(st.inset or 0.0))
+        p, i = float(st.pitch_mm), float(st.inset or 0.0)   # < 0: outset
         dx, dy = b.x() - a.x(), b.y() - a.y()
         w, h = abs(dx), abs(dy)
         sx = 1.0 if dx >= 0 else -1.0

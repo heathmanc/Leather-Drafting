@@ -19,7 +19,10 @@ class StitchSettings:
     # the pitch, so a tolerance cannot change the result. Kept so old files
     # and callers still load.
     max_dev: float = 0.12
-    inset: float = 3.5              # stitch-line distance in from the edge (mm)
+    # stitch-line distance in from the edge (mm). Negative is an outset: the
+    # stitch line runs outside the outline, round a slot or cutout, with the
+    # holes in the leather around it (a second row goes further out).
+    inset: float = 3.5
     # which real stitching punch this piece is cut for. ``punch_style`` picks
     # the hole SHAPE and maps to the low-level ``hole_style`` render/export
     # primitive as round->round, oblique/french->slit, diamond->diamond.

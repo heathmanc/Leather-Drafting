@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -39,6 +40,14 @@ from . import updates
 _NEW_STITCH_FIELDS = ("pitch_mm", "inset", "punch_style", "hole_style",
                       "hole_diameter", "slit_length", "slit_angle", "fit",
                       "corner_style", "rows", "row_spacing")
+
+
+def _inset_words(inset: float) -> str:
+    """"3.5 mm inset", or "4 mm outset" for a negative one."""
+    inset = float(inset or 0.0)
+    if inset < 0:
+        return f"{_units.fmt(-inset)} outset"
+    return f"{_units.fmt(inset)} inset"
 
 
 def app_icon() -> QIcon:
@@ -841,7 +850,7 @@ class MainWindow(QMainWindow):
                 "Perfect fit on: drag a grip on a stitched rectangle, circle or "
                 "oval and it snaps to sizes where every gap is the pitch "
                 f"(new shapes: {_units.fmt(st.pitch_mm)} pitch, "
-                f"{_units.fmt(st.inset)} inset)", 8000)
+                f"{_inset_words(st.inset)})", 8000)
         else:
             self.statusBar().showMessage("Perfect fit off", 3000)
 
@@ -863,7 +872,8 @@ class MainWindow(QMainWindow):
                       and isinstance(getattr(base, k), float)
                       and isinstance(v, int)):
                     setattr(base, k, float(v))
-            if base.pitch_mm > 0 and base.inset >= 0:
+            # (an inset below 0 is an outset, kept as saved)
+            if base.pitch_mm > 0 and math.isfinite(base.inset):
                 self.canvas.new_stitch = base
         except (ValueError, TypeError, AttributeError):
             pass                    # a damaged setting: keep the built-in one
@@ -880,7 +890,7 @@ class MainWindow(QMainWindow):
             {k: getattr(keep, k) for k in _NEW_STITCH_FIELDS}))
         self.statusBar().showMessage(
             f"New shapes will stitch at {_units.fmt(keep.pitch_mm)} pitch, "
-            f"{_units.fmt(keep.inset)} inset ({keep.punch_style} punch)", 6000)
+            f"{_inset_words(keep.inset)} ({keep.punch_style} punch)", 6000)
 
     def _line_width_changed(self, w):
         self.canvas.set_line_width(w)

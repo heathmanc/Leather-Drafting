@@ -163,7 +163,7 @@ edge, and use the **pin** button at the top to lock it in place. Its position
 | **Attach holes to shape** | *Attach holes to shape* (`Ctrl+Shift+A`) bakes loose holes into a shape so they ride with it for cross-piece registration — select several pieces (or everything) and each hole goes to the piece it's inside; *Explode stitching → holes* turns a shape's stitching back into individual, deletable holes (they stay in the piece's move-group) |
 | **Right-click menu** | Group / Ungroup / Attach holes / Convert to nodes / Duplicate / Delete on the selection |
 | **Radius corners** | select a rectangle/polygon, set *Corner radius* in Properties |
-| **Iron & holes** | per shape: pick an iron from the standard mm ladder (SPI shown) or type any pitch (`25.4/7` works), inset, round or slanted-slit holes, single or **double row** (saddle stitch) + backstitch on open runs, live hole count + spacing readout |
+| **Iron & holes** | per shape: pick an iron from the standard mm ladder (SPI shown) or type any pitch (`25.4/7` works), inset — or a negative inset, an **outset**, to stitch round the outside of a belt loop slot or any cutout (a slot starts with one) — round or slanted-slit holes, single or **double row** (saddle stitch) + backstitch on open runs, live hole count + spacing readout |
 | **Corner holes** | rounded-corner holes are always **symmetric about the arc midpoint**. Stitching → *Corners*: `auto` (best count for your iron), `midpoint` (a hole on the apex), `straddle` (an even pair around it) |
 | **Back-to-back symmetry** | Stitching → *Symmetry* (vertical/horizontal) forces flip-symmetric holes; Edit → *Check back-to-back symmetry* validates that a flipped piece lines up |
 | **Make back piece** | Edit → *Make back piece* (`Ctrl+M`), or right-click → *Make back piece (mirror)* — drops a mirror-image copy whose holes stay registered with the front so the two stitch together back-to-back |
@@ -258,7 +258,7 @@ Beyond drawing and stitching, Stitch Hero covers the rest of a real bench workfl
 | **Seam-mate check** | Verify that pieces sharing a seam actually line up hole-for-hole before you cut |
 | **Parts library** | Save any selection to a personal parts library and drop it into any document |
 | **Templates & generators** | Open a ready-made card holder, belt, key fob or slim card holder, or generate parametric **card-pocket stacks** and **zipper openings** |
-| **Perfect fit** | Toolbar toggle: resize grips and the rectangle / circle / oval tools snap to sizes where every stitch gap is exactly the pitch (corner radii included); *Edit → Snap to perfect fit* does a whole selection. *Use for new shapes* (Properties → Stitching) sets the pitch and inset every new shape starts with |
+| **Perfect fit** | Toolbar toggle: resize grips and the rectangle / circle / oval tools snap to sizes where every stitch gap is exactly the pitch (corner radii included, an outset too — a slot stays a slot); *Edit → Snap to perfect fit* does a whole selection. *Use for new shapes* (Properties → Stitching) sets the pitch and inset every new shape starts with |
 | **Stitch only some edges** | right-click an edge of a stitched piece → *Don't stitch this edge*: the seam stops with a hole at the inset corner either side of a pocket's open mouth |
 | **Hardware library** | rivets, snaps, Chicago screws, Sam Browne studs, magnetic snaps, eyelets, buckle slots, turn locks and ring footprints in the Parts dock — each placed with the cut it needs and a **stitch keep-out** the seam flows round |
 | **Group rotate / scale / flip** | one rotate grip for a group or multi-selection; Arrange → Rotate 90°/180°/by…, Scale…, Move by…, Flip horizontal / vertical, Mirror across selected line; arrow-key nudge |
@@ -324,7 +324,7 @@ pieces get registered holes; save/load and SVG/DXF export round-trip.
 leathercad/            pure-Python model + engine (no dependencies)
   geometry.py          Vec2 / vector math
   path.py              segments (line/arc/bezier), Path, PathBuilder, flattening
-  offset.py            inward polygon offset (stitch-line inset)
+  offset.py            polygon offset (stitch-line inset / outset)
   stitching.py         chord/arc marching + fitting + registration  <- the core
   perfectfit.py        sizes at which every stitch gap is exactly the pitch
   stitchsettings.py    per-shape/seam stitch config

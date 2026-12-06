@@ -6,6 +6,11 @@ using the standard edge-offset-and-reintersect method, which produces correct
 mitered corners. Where a corner or ripple is tighter than the offset, that
 method ties inside-out loops into the ring; those are trimmed away (see
 ``_remove_inverted_loops``) so the stitch line never doubles back on itself.
+
+A negative inset is an outset: the stitch line runs outside the outline, as
+round a slot cut in a piece, whose holes go in the leather around it. The
+same method gives it -- a rounded corner stays concentric, a sharp one is
+mitred -- and trims the loops a concave corner ties instead.
 """
 
 from __future__ import annotations
@@ -396,6 +401,8 @@ def offset_closed_inward(points: Sequence[Vec2], dist: float) -> List[Vec2]:
     Inside-out loops at corners tighter than ``dist`` are removed (see
     ``_remove_inverted_loops``). If the whole outline is narrower than twice
     ``dist`` there is no inset ring at all and ``[]`` is returned."""
+    if dist <= _EPS:
+        return list(points)      # (inset_with_corners takes < 0 as outward)
     return inset_with_corners(points, dist, [])[0]
 
 
@@ -417,10 +424,12 @@ def inset_with_corners(points: Sequence[Vec2], dist: float,
     inset, an arm narrower than twice it) no longer exists on the stitch line
     and is dropped; the sharp crossings the trim left behind are the stitch
     line's real corners there, so those are returned in its place. A corner
-    that isn't a vertex of ``points`` is passed through unchanged."""
+    that isn't a vertex of ``points`` is passed through unchanged.
+
+    A negative ``dist`` offsets outward (an outset), by the same rules."""
     ring = _unique_ring(points)
     n = len(ring)
-    if n < 3 or dist <= _EPS:
+    if n < 3 or abs(dist) <= _EPS:
         return list(points), list(corners)
     sign = 1.0 if signed_area(ring) > 0 else -1.0  # +1 for CCW
     raw, dirs, starts = _mitred_offset(ring, dist, sign)
@@ -617,13 +626,14 @@ def inset_path_with_corners(path, dist: float, corners: Sequence[Vec2]):
     its first point repeated when ``path`` is closed; ``[]`` if nothing fits),
     the corners carried onto it, and the stitch line's arcs as
     ``(centre, radius, start angle, sweep)`` -- holes landing on one of those
-    are snapped onto the true circle by the stitcher. ``dist`` <= 0 (or an
-    open path) just flattens the path, arcs finely."""
+    are snapped onto the true circle by the stitcher. A negative ``dist`` is
+    an outset: the stitch line runs that far outside the outline. ``dist`` 0
+    (or an open path) just flattens the path, arcs finely."""
     src = path.flatten()
     ring = _unique_ring(src)
     if len(ring) < 3 and path.closed:
         return list(src), list(corners), []
-    if not path.closed or dist <= _EPS:
+    if not path.closed or abs(dist) <= _EPS:
         pts, _d, _s, arcs = _offset_path_raw(path, 0.0, 1.0)
         if path.closed and pts:
             pts = pts + [pts[0]]
@@ -642,7 +652,7 @@ def inset_path_images(path, dist: float, vertices: Sequence[Vec2]):
     line exactly where one source edge hands over to the next."""
     src = path.flatten()
     ring = _unique_ring(src)
-    if not path.closed or dist <= _EPS or len(ring) < 3:
+    if not path.closed or abs(dist) <= _EPS or len(ring) < 3:
         return [Vec2(v.x, v.y) for v in vertices]          # no inset: itself
     sign = 1.0 if signed_area(ring) > 0 else -1.0
     raw, dirs, starts, _arcs = _offset_path_raw(path, dist, sign)

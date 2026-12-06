@@ -22,6 +22,13 @@ pitch, all the way round.
 So a rectangle with sharp stitch corners is perfect at ``2 * inset + k * pitch``
 wide, a rounded one at ``2 * R + k * pitch`` with ``R`` one of the corner radii
 above. ``fit_shape`` is what the resize grips and drawing tools call.
+
+A negative inset is an outset: the stitch line runs outside the outline, as
+round a slot cut in a piece. The same sums hold with the sign -- the stitch
+line of a sharp rectangle is ``w + 2 * outset`` long, a corner's stitch arc
+is the outline radius plus the outset -- except that only a sharp outline
+corner gives a sharp stitch corner, and a corner radius must still be more
+than nothing. A slot (a rectangle with round ends) stays a slot.
 """
 
 from __future__ import annotations
@@ -48,7 +55,9 @@ class Fit:
 def corner_radius(n: int, pitch: float, inset: float,
                   angle_deg: float = 90.0) -> float:
     """Outline radius of a corner turning ``angle_deg`` whose stitch line
-    takes exactly ``n`` gaps of ``pitch`` between its tangent points."""
+    takes exactly ``n`` gaps of ``pitch`` between its tangent points. With
+    an outset (``inset`` < 0) it can come out at nothing or less: no outline
+    corner has a stitch arc that small."""
     return inset + pitch / (2.0 * math.sin(math.radians(angle_deg) / (2.0 * n)))
 
 
@@ -69,20 +78,43 @@ def snap_corner_radius(radius: float, pitch: float, inset: float,
     """The perfect outline corner radius nearest ``radius``, as
     ``(radius, gaps round the corner)``. Any radius up to the inset leaves
     the stitch line a sharp corner and is perfect as it is (gaps 0); a radius
-    a little over the inset rounds back down to the inset itself."""
-    if radius <= inset + 1e-9:
+    a little over the inset rounds back down to the inset itself. With an
+    outset only a sharp corner (radius 0) has a sharp stitch corner."""
+    sharp = max(0.0, inset)       # the biggest radius whose stitch corner is
+    if radius <= sharp + 1e-9:    # sharp
         return radius, 0
-    r = radius - inset
-    n0 = max(1, int(round(math.pi * r / (2.0 * pitch))))   # r_n ~ 2 n p / pi
-    best_d, best_r, best_n = radius - inset, inset, 0       # the sharp corner
+    best_d, best_r, best_n = radius - sharp, sharp, 0       # the sharp corner
+    for R, n in _corner_radii_near(radius, pitch, inset, style):
+        d = abs(R - radius)
+        if d < best_d - 1e-12:
+            best_d, best_r, best_n = d, R, n
+    return best_r, best_n
+
+
+def _corner_radii_near(radius: float, pitch: float, inset: float,
+                       style: str = "auto"):
+    """The perfect rounded corners -- ``(outline radius, gaps)`` -- around
+    ``radius``, fewest gaps first: a few either side of the count it asks
+    for, and none whose outline radius would be nothing (an outset bigger
+    than the stitch arc)."""
+    r = max(radius - inset, 0.0)                            # its stitch arc
+    n0 = max(1, int(round(math.pi * r / (2.0 * pitch))))    # r_n ~ 2 n p / pi
+    out = []
     for n in range(max(1, n0 - 3), n0 + 4):
         if not _corner_count_ok(n, style):
             continue
-        cand = corner_radius(n, pitch, inset)
-        d = abs(cand - radius)
-        if d < best_d - 1e-12:
-            best_d, best_r, best_n = d, cand, n
-    return best_r, best_n
+        R = corner_radius(n, pitch, inset)
+        if R > 1e-9:
+            out.append((R, n))
+    if not out:
+        # (an outset much bigger than the radius asked for: the smallest
+        # rounded corner there is, whatever it asked)
+        n = n0 + 4
+        while n < 10000 and not (_corner_count_ok(n, style)
+                                 and corner_radius(n, pitch, inset) > 1e-9):
+            n += 1
+        out.append((corner_radius(n, pitch, inset), n))
+    return out
 
 
 def snap_run(length: float, base: float, pitch: float,
@@ -93,14 +125,33 @@ def snap_run(length: float, base: float, pitch: float,
 
 
 def fit_rectangle(width: float, height: float, radius: float, pitch: float,
-                  inset: float, corner_style: str = "auto") -> Fit:
+                  inset: float, corner_style: str = "auto",
+                  slot: bool = False) -> Fit:
     """The perfect rectangle nearest ``width`` x ``height``: the corner radius
     snapped first (see ``snap_corner_radius``), then each straight run of the
     stitch line to a whole number of pitches. Never smaller than one pitch of
-    straight (sharp corners) or the corners alone (rounded ones)."""
+    straight (sharp corners) or the corners alone (rounded ones), and never
+    nothing wide (an outset's stitch line is longer than its side).
+
+    ``slot``: the rectangle is a slot -- round ends, its corner radius half
+    its short side -- and stays one. The radius is snapped from half the
+    short side asked for, the short side is twice it (no straight across
+    the ends), and only the long side takes whole pitches of straight."""
+    if slot:
+        R, n = min(_corner_radii_near(max(0.0, min(width, height) / 2.0),
+                                      pitch, inset, corner_style),
+                   key=lambda c: abs(c[0] - min(width, height) / 2.0))
+        k = max(0, int(round((max(width, height) - 2.0 * R) / pitch)))
+        long_ = 2.0 * R + k * pitch
+        w, h, kw, kh = ((long_, 2.0 * R, k, 0) if width >= height
+                        else (2.0 * R, long_, 0, k))
+        return Fit(w / 2.0, h / 2.0, 2 * k + 4 * n, corner_radius=R,
+                   corner_gaps=n, side_gaps=(kw, kh))
     R, n = snap_corner_radius(max(0.0, radius), pitch, inset, corner_style)
     if n == 0:
         base, k_min = 2.0 * inset, 1        # stitch line: (w - 2i) x (h - 2i)
+        while base + k_min * pitch <= 1e-6:
+            k_min += 1                      # an outset: still some width
     else:
         base, k_min = 2.0 * R, 0            # straights: w - 2R, h - 2R
     w, kw = snap_run(width, base, pitch, k_min)
@@ -115,7 +166,7 @@ def _ring(path, inset: float, start_offset: float):
     its inset ring, started where ``start_offset`` starts it."""
     from .offset import inset_path_with_corners
     from .stitching import Polyline, _rotate_closed_ring
-    pts, _corners, _arcs = inset_path_with_corners(path, max(0.0, inset), [])
+    pts, _corners, _arcs = inset_path_with_corners(path, inset, [])
     if len(pts) < 4:
         return None                         # narrower than twice the inset
     if start_offset:
@@ -200,6 +251,14 @@ def fit_circle(radius: float, pitch: float, inset: float,
     def ideal(n: int) -> float:
         return inset + pitch / (2.0 * math.sin(math.pi / n))
 
+    # an outset: a count whose stitch ring is no bigger than the outset fits
+    # no circle at all (the count above the one asked for always does)
+    cands = {c for c in cands if ideal(c) > 1e-6}
+    if not cands:
+        c = 4 if even else 3
+        while ideal(c) <= 1e-6 and c < 100000:
+            c += 2 if even else 1
+        cands = {c}
     n = min(sorted(cands), key=lambda c: abs(ideal(c) - radius))
     rr = _circle_radius(n, float(pitch), float(inset), float(start_offset))
     return Fit(rr, rr, n)
@@ -257,6 +316,19 @@ def fit_ellipse(rx: float, ry: float, pitch: float, inset: float,
 
 
 # -- shapes ---------------------------------------------------------------------
+def is_slot(shape) -> bool:
+    """Whether ``shape`` is a slot: a rectangle whose corner radius is half
+    its short side, so its ends are round -- as the Slot tool draws one, and
+    as a slot snapped to a perfect fit stays. (A bigger radius, drawn at
+    half, is a rounded rectangle's own, kept as it is.)"""
+    from .shapes import Rectangle
+    if not isinstance(shape, Rectangle):
+        return False
+    short = min(shape.width, shape.height)
+    return (short > 1e-9
+            and abs(shape.corner_radius - short / 2.0) <= 1e-6 * max(1.0, short))
+
+
 def can_fit(shape) -> bool:
     """Whether ``shape`` has perfect sizes at all: a stitched rectangle,
     circle or oval whose holes are still worked out from its outline (not
@@ -286,10 +358,11 @@ def fit_shape(shape, hx: float, hy: float, axis: str = "both") -> Optional[Fit]:
     if not can_fit(shape):
         return None
     st = shape.stitch
-    pitch, inset = float(st.pitch_mm), max(0.0, float(st.inset or 0.0))
+    pitch, inset = float(st.pitch_mm), float(st.inset or 0.0)
     if isinstance(shape, Rectangle):
         return fit_rectangle(2.0 * hx, 2.0 * hy, shape.corner_radius, pitch,
-                             inset, getattr(st, "corner_style", "auto"))
+                             inset, getattr(st, "corner_style", "auto"),
+                             slot=is_slot(shape))
     even = getattr(st, "symmetry", "none") in ("vertical", "horizontal")
     start = float(getattr(st, "start_offset", 0.0) or 0.0)
     if isinstance(shape, Circle):

@@ -5,6 +5,28 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Stitch round the outside of a slot
+* **A negative inset is an outset.** Type `-4` in *Inset from edge* and the
+  stitch line runs 4 mm *outside* the outline, with the holes in the
+  leather around it — for a belt loop slot or any other cutout, where holes
+  inside would land in the hole. The box stopped at 0, so a slot could only
+  be stitched inside itself. A slot's round ends stay concentric, a sharp
+  corner keeps its hole on the mitred corner, and a second row (double)
+  goes further out, not in toward the slot.
+* **A slot starts stitched round the outside.** Tick *Stitching* on a slot
+  and it starts with your new-shape iron at an outset as far out as new
+  shapes are stitched in (3.5 mm unless you've set your own) — no minus
+  sign to type. Anything else still starts stitched inside.
+* **Perfect fit spaces an outset exactly.** The grips, *Edit → Snap to
+  perfect fit* and the drawing tools snap to sizes where every gap round
+  the outset is the pitch, and a slot stays a slot: its ends stay fully
+  round, and only its length takes whole pitches of straight. A 40 × 6 mm
+  slot at a 4 mm outset with a 3.85 mm iron snaps to 41.53 × 6.88 mm, 30
+  holes all 3.85 mm apart. The status line says "outset".
+* *Use for new shapes* keeps an outset too.
+
 ## 0.4.23 — 2026-11-30
 
 ### A 1:1 PDF that makes sense

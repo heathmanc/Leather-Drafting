@@ -1193,13 +1193,15 @@ def _stitch_polyline_impl(points: List[Vec2], corner_points: List[Vec2],
     arcs: list = []
     inset = 0.0
 
+    # a negative inset is an outset: the stitch line runs outside the
+    # outline (round a slot, its holes in the leather around it)
     if path is not None:
         inset = settings.inset if (closed and settings.inset) else 0.0
         pts, corner_points, arcs = inset_path_with_corners(
-            path, max(0.0, inset), corner_points)
+            path, inset, corner_points)
         if closed and len(pts) < 3:   # piece narrower than twice the inset
             return StitchResult(closed=closed)
-    elif closed and settings.inset and settings.inset > 0:
+    elif closed and settings.inset:
         # the corners come back as the inset ring's own corners (see
         # inset_with_corners), so they sit exactly on the stitch line
         pts, corner_points = inset_with_corners(pts, settings.inset,
@@ -1228,7 +1230,7 @@ def _stitch_polyline_impl(points: List[Vec2], corner_points: List[Vec2],
             verts = []
             for a, b in runs:
                 verts += [segs[a].start(), segs[b].end()]
-            images = inset_path_images(path, max(0.0, inset), verts)
+            images = inset_path_images(path, inset, verts)
             for k, (a, b) in enumerate(runs):
                 ia = images[2 * k] if images[2 * k] is not None else verts[2 * k]
                 ib = (images[2 * k + 1] if images[2 * k + 1] is not None
@@ -1657,16 +1659,19 @@ def _apply_rows(result: StitchResult, settings, ring=None) -> StitchResult:
 
     The fitted holes stay where they are -- on the stitch line, at the inset
     the user set. The second row runs along the TRUE offset of that row:
-    ``row_spacing`` further in on a closed outline (also when the outline is
-    sewn in runs round an unsewn edge or a keep-out -- the ring still has an
-    inside), or half the spacing either side of a drawn seam, which has no
-    inside. Its holes are then fitted on their own: a hole on every sharp
-    corner of the offset line, the stretches between re-divided evenly at the
-    count nearest the pitch, never closer than three-quarters of it. Along a
-    straight of unchanged length that keeps the rungs aligned; round arcs and
-    corners -- shorter on the inside -- the inner row simply has fewer holes.
-    The rows are stored as explicit sequences (``layout``), row 0 first. A
-    piece too small for an inner row keeps its single row and says so.
+    ``row_spacing`` further from the cut edge on a closed outline -- further
+    in, or further out round an outset stitch line, whose leather is outside
+    it (also when the outline is sewn in runs round an unsewn edge or a
+    keep-out -- the ring still has an inside) -- or half the spacing either
+    side of a drawn seam, which has no inside. Its holes are then fitted on
+    their own: a hole on every sharp corner of the offset line, the
+    stretches between re-divided evenly at the count nearest the pitch,
+    never closer than three-quarters of it. Along a straight of unchanged
+    length that keeps the rungs aligned; round arcs and corners -- shorter
+    on the inside -- the inner row simply has fewer holes (round an outset,
+    the outer row has more). The rows are stored as explicit sequences
+    (``layout``), row 0 first. A piece too small for an inner row keeps its
+    single row and says so.
     """
     rows = getattr(settings, "rows", 1)
     if rows <= 1 or not result.holes:
@@ -1685,6 +1690,9 @@ def _apply_rows(result: StitchResult, settings, ring=None) -> StitchResult:
     else:
         inward = float(result.inward or 0.0)
     on_ring = closed or inward != 0.0
+    # an outset stitch line has its leather outside it: the second row goes
+    # round the outside, not in toward the cut edge (or across it)
+    outset = float(getattr(settings, "inset", 0.0) or 0.0) < 0.0
     # runs on a closed ring: whatever the offset of one run came out as (a
     # run along a narrow arm offsets clean out of the piece), the inner row
     # must stay inside the stitch ring (its unsewn edges included, so a row
@@ -1699,9 +1707,9 @@ def _apply_rows(result: StitchResult, settings, ring=None) -> StitchResult:
 
     def ok(h):
         p = h.point
-        if (not point_in_polygon(p, ring)
+        if (point_in_polygon(p, ring) == outset
                 and _dist2_to_open(p, ring_closed) > 1e-12):
-            return False                   # outside the piece
+            return False                   # off the piece (or in the slot)
         for run in near:
             d2 = ((p - run[0]).length_sq() if len(run) == 1
                   else _dist2_to_open(p, run))
@@ -1738,8 +1746,9 @@ def _apply_rows(result: StitchResult, settings, ring=None) -> StitchResult:
             # a ring of one or two holes has no winding to tell its inside
             # by: the piece is too small for a second row anyway
             if inward != 0.0:
-                runs1, trimmed = _offset_row(p0, closed, -inward * spacing,
-                                             pitch, t0)
+                side = inward if outset else -inward
+                runs1, trimmed = _offset_row(p0, closed, side * spacing,
+                                             pitch, t0, outward=outset)
             else:
                 runs1, trimmed = [], False
             if near is not None and runs1:
@@ -1864,7 +1873,7 @@ def _turn_degrees(pts: List[Vec2], closed: bool) -> List[float]:
 
 
 def _offset_row(p0: List[Vec2], closed: bool, dist: float,
-                pitch: float, tangents=None):
+                pitch: float, tangents=None, outward: bool = False):
     """The holes of a row running ``dist`` beside the fitted row ``p0``
     (positive = right of travel): the true mitred offset of the polyline
     through its holes (``inset_with_corners`` for a ring, which also trims
@@ -1874,7 +1883,9 @@ def _offset_row(p0: List[Vec2], closed: bool, dist: float,
     no hole of the new row may sit nearer the fitted row than 90 % of
     ``dist`` (a swallowtail the trimming missed at a degenerate corner), or
     outside a ring, and no two holes closer than the minimum spacing -- a
-    stretch too narrow for the row loses it (``_drop_crowded``).
+    stretch too narrow for the row loses it (``_drop_crowded``). A ring's
+    row goes inside it; ``outward``, round the outside instead (the row
+    beside an outset stitch line), and then none may sit inside the ring.
 
     Returns ``(runs, trimmed)``: the row as one or more runs of holes (more
     than one when a stretch was dropped), and whether anything was. No runs
@@ -1904,15 +1915,18 @@ def _offset_row(p0: List[Vec2], closed: bool, dist: float,
         if len(ring) < 3:
             return [], False
         # inset_with_corners insets by a positive distance regardless of the
-        # ring's winding; the caller's sign only said which side is "in"
-        q, images = inset_with_corners(ring, abs(dist),
+        # ring's winding (and outsets by a negative one); the caller's sign
+        # only said which side is "in"
+        q, images = inset_with_corners(ring,
+                                       -abs(dist) if outward else abs(dist),
                                        [ring[i] for i in anchors])
         if len(q) < 3:
             return [], False
         if (q[0] - q[-1]).length() < 1e-9:
             q = q[:-1]
         near = _Proximity(ring, abs(dist) * 0.9)
-        q = [v for v in q if not near.too_close(v) and point_in_polygon(v, ring)]
+        q = [v for v in q if not near.too_close(v)
+             and point_in_polygon(v, ring) != outward]
         if (len(q) < 3 or abs(signed_area(q)) < 1e-9
                 or (signed_area(q) > 0) != (signed_area(ring) > 0)):
             return [], False               # inverted: the ring is too small

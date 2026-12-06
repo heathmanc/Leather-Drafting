@@ -1333,6 +1333,11 @@ class ShapeItem(QGraphicsItem):
         r = self._outline.boundingRect()
         if self._curve is not None:            # (a hair beyond the sides)
             r = r.united(self._curve.boundingRect())
+        holes = getattr(self, "_holes_path", None)
+        if holes is not None:
+            # an outset puts the holes outside the outline (round a slot): a
+            # cached item is cut off at its rect, so they must be in it
+            r = r.united(holes.boundingRect())
         pad = 2.0
         if self._holes:
             pad += max(1.0, (self.model.stitch.hole_diameter

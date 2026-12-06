@@ -5,6 +5,35 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Holes round a slot only where it's cut out of a piece
+* **Only a slot inside a piece starts stitched round the outside.** Tick
+  *Stitching* on a slot drawn inside a piece (a belt loop slot in a
+  holster back) and its holes go in the leather round it, as in 0.4.24. A
+  slot drawn on its own is a piece itself (a strap, a key fob), and now it
+  starts stitched inside like any other piece. In 0.4.24 every slot started
+  with its holes outside, so a strap had them off the edge of the leather.
+  A slot that is a copy or lining laid on another, or one drawn in the
+  waste of a cut-out window, also counts as a piece of its own.
+* Properties shows which way it will go before you tick *Stitching*, and
+  keeps up if you move the slot into a piece or out of one first.
+
+### A slot stays a slot
+* **A slot keeps its round ends however you resize it.** Its corner radius
+  was a fixed number, so a slot made fatter turned into a rounded
+  rectangle, and stayed one when you made it smaller again. That happened
+  with a grip when Perfect fit was off or the slot wasn't stitched, and
+  also with a typed width or height, *Scale*, a group stretched round it,
+  or a parameter. Now the radius follows the slot's short side, so both
+  ends stay fully round whichever way you pull it, even when you pull its
+  end in past its width so that it stands upright. A slot you made thinner
+  before this release counts as a slot too: it is drawn round, and its
+  radius is more than half its width.
+* A rounded rectangle keeps its own corners, even when you pull it down
+  past them and out again in one drag. A radius you type into *Corner
+  radius* is kept as you typed it.
+
 ## 0.4.24 — 2026-12-05
 
 ### Stitch round the outside of a slot

@@ -432,6 +432,7 @@ class ResizeHandle(QGraphicsItem):
         self.canvas = canvas
         self._dragged = False
         self._drag_base = None           # (hx, hy) when the drag began
+        self._drag_slot = False          # a slot when the drag began
         self.setFlags(
             QGraphicsItem.ItemIsMovable
             | QGraphicsItem.ItemSendsGeometryChanges
@@ -494,6 +495,8 @@ class ResizeHandle(QGraphicsItem):
         self._dragged = False
         # the box the drag starts from: a locked aspect keeps its proportions
         self._drag_base = self.owner.resize_extents()
+        from leathercad.shapes import is_slot
+        self._drag_slot = is_slot(getattr(self.owner, "model", None))
         if self.canvas is not None:
             self.canvas._active_resize = self
             if self.canvas.perfect_fit_applies(self.owner):
@@ -571,7 +574,15 @@ class ResizeHandle(QGraphicsItem):
             else:
                 s = hy_new / by
             hx_new, hy_new = bx * s, by * s
-        from leathercad.shapes import Circle
+        from leathercad.shapes import Circle, is_slot
+        # A slot keeps its round ends, its radius half its short side however
+        # it's pulled (it kept the radius it was drawn with: pulled fatter it
+        # turned into a rounded rectangle, and stayed one). Whether it is one
+        # is read as the drag begins, so a rounded rectangle pulled through
+        # half its short side keeps its own corners. Called without a press
+        # (as the tests do), whether it is one now.
+        slot = (self._drag_slot if self._drag_base is not None
+                else is_slot(owner.model))
         if isinstance(owner.model, Circle):
             # A circle stays round, so a grip asks for ONE radius: an edge
             # grip its own axis, a corner grip the point on the box's
@@ -587,7 +598,7 @@ class ResizeHandle(QGraphicsItem):
         hx_new = max(0.5, hx_new)
         hy_new = max(0.5, hy_new)
         fit = (self.canvas.perfect_fit_snap(owner, hx_new, hy_new, self.grip,
-                                            lock=lock)
+                                            lock=lock, slot=slot)
                if self.canvas is not None else None)
         if fit is not None:
             # Perfect fit: the nearest size at which every stitch gap is the
@@ -596,6 +607,9 @@ class ResizeHandle(QGraphicsItem):
             if fit.corner_radius is not None:
                 owner.model.corner_radius = fit.corner_radius
         owner.set_resize_extents(hx_new, hy_new)
+        if slot and fit is None:
+            m = owner.model
+            m.corner_radius = min(m.width, m.height) / 2.0
         # Keep the anchor (opposite corner) pinned. Pin against the box the
         # owner ACTUALLY produced -- an owner like text re-bakes uniformly to
         # different extents and a shifted centre, so using the requested values

@@ -136,3 +136,46 @@ def on_cut_layer(doc):
         lyr = doc.layer(getattr(sh, "layer", ""))
         return getattr(lyr, "role", CUT) == CUT if lyr is not None else True
     return test
+
+
+def cut_out_of(doc, shape):
+    """The piece of leather ``shape`` is a hole cut out of -- a belt loop's
+    slot drawn inside the back it goes through -- or None: it lies in no
+    piece, it is nearly as big as the one it lies in (a copy, a lining: a
+    piece of its own), or it lies in what drops out of a cutout (a fob cut
+    from a window's waste), as ``classify`` reads the outlines on cut layers
+    that hold it -- an outline put on a stack being a piece wherever it
+    lies. Only the outlines round it are looked at: quick enough to ask as
+    a shape is dragged."""
+    from .assembly import _own_ring, _stack_key
+    pts, _corners, closed = shape.world_polyline()
+    if not closes(pts, closed):
+        return None
+    x0, y0, x1, y1 = shape.bounds()
+    cut = on_cut_layer(doc)
+    eps = 1e-6
+    owners, rings = [], []
+    for sh in doc.shapes:
+        if sh is shape or getattr(sh, "is_fold_line", False) or not cut(sh):
+            continue
+        b = sh.bounds()
+        if not (b[0] <= x0 + eps and b[1] <= y0 + eps
+                and b[2] >= x1 - eps and b[3] >= y1 - eps):
+            continue                        # can't hold it
+        if _own_ring(sh) is None:           # encloses no leather
+            continue
+        owners.append(sh)
+        rings.append(sh.world_polyline()[0])
+    if not owners:
+        return None
+    owners.append(shape)
+    rings.append(pts)
+    _flags, parent, areas = classify(rings)
+    piece = [True] * len(rings)
+    for i in sorted(range(len(rings)), key=lambda k: (areas[k], -k),
+                    reverse=True):                          # outer first
+        p = parent[i]
+        if p is not None and piece[p] and not _stack_key(owners[i]):
+            piece[i] = is_own_piece(areas[i], areas[p])
+    me = len(rings) - 1
+    return None if piece[me] else owners[parent[me]]

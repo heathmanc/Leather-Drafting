@@ -648,6 +648,11 @@ class PropertiesPanel(QWidget):
                 length, ang = _line_len_ang(sh)
                 self.line_len.setValue(length)
                 self.line_angle.setValue(ang)
+            from leathercad.shapes import is_slot
+            if is_slot(sh) and sh.stitch is None and not sh.baked_holes:
+                # what ticking Stitching gives a slot -- holes round it or
+                # in it -- goes with whether it now lies in a piece
+                self._load_stitch(self._fresh_stitch(sh, enabled=False))
         finally:
             self._loading = False
         self._update_readout()
@@ -770,12 +775,15 @@ class PropertiesPanel(QWidget):
 
     def _fresh_stitch(self, sh, enabled: bool = True) -> StitchSettings:
         """The stitching a shape with none starts with when Stitching is
-        ticked. A slot is cut out of a piece, so its holes go in the leather
-        round it: it starts with the new-shape stitching (your iron) at an
-        outset as far out as new shapes are stitched in. Anything else
-        starts with the built-in stitching, as it always has."""
-        from leathercad.perfectfit import is_slot
-        if is_slot(sh):
+        ticked. A slot cut out of a piece -- drawn inside it, as a belt
+        loop's slot is -- has its holes in the leather round it: it starts
+        with the new-shape stitching (your iron) at an outset as far out as
+        new shapes are stitched in. Anything else, a slot that is a piece of
+        its own (a strap, a fob) among them, starts with the built-in
+        stitching, holes inside, as it always has."""
+        from leathercad.pieces import cut_out_of
+        from leathercad.shapes import is_slot
+        if is_slot(sh) and cut_out_of(self.canvas.doc, sh) is not None:
             st = self.canvas._default_stitch()
             st.inset = -abs(float(st.inset or 0.0))
             st.enabled = enabled
@@ -1158,11 +1166,21 @@ class PropertiesPanel(QWidget):
 
         # attached holes follow a typed size, like the outline does
         if isinstance(sh, Rectangle):
+            from leathercad.shapes import is_slot
+            slot = is_slot(sh)
             w = _kept(self.w, sh.width)
             h = _kept(self.h, sh.height)
             scale_baked_holes(sh, ratio(w, sh.width), ratio(h, sh.height))
+            r = _kept(self.corner, sh.corner_radius)
+            if slot and r == sh.corner_radius and (w, h) != (sh.width,
+                                                          sh.height):
+                # a slot keeps its round ends (unless a radius is typed)
+                r = min(w, h) / 2.0
+                self.corner.blockSignals(True)
+                self.corner.setValue(r)
+                self.corner.blockSignals(False)
             sh.width, sh.height = w, h
-            sh.corner_radius = _kept(self.corner, sh.corner_radius)
+            sh.corner_radius = r
         elif isinstance(sh, Circle):
             r = _kept(self.circ_r, sh.rx)
             d = _kept(self.circ_d, 2.0 * sh.rx)

@@ -99,12 +99,21 @@ def test_tiny_rectangles_stop_at_the_smallest_perfect_size():
     sharp = pf.fit_shape(Rectangle(width=2, height=2, stitch=st), 1, 1)
     assert 2 * sharp.hx == pytest.approx(12.0)           # 2 x inset + pitch
     r = pf.corner_radius(2, 5.0, 3.5)
-    rnd = pf.fit_shape(Rectangle(width=2, height=2, corner_radius=r,
+    # a rounded rectangle pulled down to nothing
+    rnd = pf.fit_shape(Rectangle(width=60, height=60, corner_radius=r,
                                  stitch=st), 1, 1)
     assert 2 * rnd.hx == pytest.approx(2 * r)            # corners only
     snapped = Rectangle(width=2 * rnd.hx, height=2 * rnd.hy,
                         corner_radius=rnd.corner_radius, stitch=st)
     assert _worst(snapped, 5.0)[1] < 1e-3                 # a circle of 8 gaps
+    # a 2 mm one with that radius is drawn round -- a slot -- and its
+    # smallest round end is one gap round each corner
+    end = pf.fit_shape(Rectangle(width=2, height=2, corner_radius=r,
+                                 stitch=st), 1, 1)
+    assert 2 * end.hx == pytest.approx(2 * pf.corner_radius(1, 5.0, 3.5))
+    snapped = Rectangle(width=2 * end.hx, height=2 * end.hy,
+                        corner_radius=end.corner_radius, stitch=st)
+    assert _worst(snapped, 5.0)[1] < 1e-3                 # a circle of 4 gaps
 
 
 def test_unsewn_edge_keeps_a_rectangle_exact():

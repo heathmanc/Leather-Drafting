@@ -257,6 +257,18 @@ class Rectangle(Shape):
         return b.build(flatness)
 
 
+def is_slot(shape) -> bool:
+    """Whether ``shape`` is a slot: a rectangle with round ends, its corner
+    radius half its short side -- as the Slot tool draws one -- or more,
+    which is drawn as half. A slot resized stays a slot: its radius goes
+    with its short side, where a rounded rectangle's stays as it is."""
+    if not isinstance(shape, Rectangle):
+        return False
+    short = min(shape.width, shape.height)
+    return (short > 1e-9 and shape.corner_radius
+            >= short / 2.0 - 1e-6 * max(1.0, short))
+
+
 @dataclass
 class Ellipse(Shape):
     rx: float = 25.0

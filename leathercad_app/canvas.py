@@ -4149,12 +4149,13 @@ class Canvas(QGraphicsView):
         return model is not None and can_fit(model)
 
     def perfect_fit_snap(self, owner, hx: float, hy: float, grip,
-                         lock: bool = False):
+                         lock: bool = False, slot=None):
         """With Perfect fit on: the perfect size nearest what a grip asks of
         ``owner`` (half-extents), told on the status line -- or None, to
         resize freely (the status line says why, when it's worth saying).
         ``lock``: the aspect is locked, so the size asked for is the piece
-        scaled whole, whichever grip asked."""
+        scaled whole, whichever grip asked. ``slot``: whether it was a slot
+        when the drag began (None: whether it is one now)."""
         if not self.perfect_fit or isinstance(owner, TextItem):
             return None
         model = getattr(owner, "model", None)
@@ -4165,7 +4166,7 @@ class Canvas(QGraphicsView):
         # an oval pulled by one side finds the length of that side alone;
         # locked, it's scaled whole, so it keeps its proportions exactly
         axis = "both" if (lock or (gx and gy)) else ("x" if gx else "y")
-        fit = fit_shape(model, hx, hy, axis)
+        fit = fit_shape(model, hx, hy, axis, slot=slot)
         if fit is None:
             why = self._perfect_fit_refusal(model)
             if why:
@@ -4362,9 +4363,11 @@ class Canvas(QGraphicsView):
             base["contours"] = [[Vec2(p.x, p.y) for p in c] for c in m.contours]
             base["lc"] = self._local_center(m.contours)
         elif isinstance(m, Rectangle):
+            from leathercad.shapes import is_slot
             base["width"] = m.width
             base["height"] = m.height
             base["corner_radius"] = m.corner_radius
+            base["slot"] = is_slot(m)
         elif isinstance(m, Ellipse):        # Circle is an Ellipse subclass
             base["rx"] = m.rx
             base["ry"] = m.ry
@@ -4467,7 +4470,9 @@ class Canvas(QGraphicsView):
                 if isinstance(m, Rectangle):
                     m.width = base["width"] * mx
                     m.height = base["height"] * my
-                    m.corner_radius = base["corner_radius"] * min(sx, sy)
+                    m.corner_radius = (min(m.width, m.height) / 2.0
+                                       if base["slot"]      # round ends kept
+                                       else base["corner_radius"] * min(sx, sy))
                     map_baked_holes(m, lambda p: Vec2(p.x * mx, p.y * my),
                                     lambda v: Vec2(v.x * mx, v.y * my))
                 elif isinstance(m, Ellipse):
@@ -6368,10 +6373,12 @@ class Canvas(QGraphicsView):
             t.y = v
         elif field == "rot":
             t.rotation = v
-        elif field == "w" and hasattr(sh, "width"):
-            sh.width = v
-        elif field == "h" and hasattr(sh, "height"):
-            sh.height = v
+        elif field in ("w", "h") and hasattr(sh, "width"):
+            from leathercad.shapes import is_slot
+            slot = is_slot(sh)
+            setattr(sh, "width" if field == "w" else "height", v)
+            if slot:                         # a slot keeps its round ends
+                sh.corner_radius = min(sh.width, sh.height) / 2.0
         elif field == "corner" and hasattr(sh, "corner_radius"):
             sh.corner_radius = v
         elif field == "rx" and hasattr(sh, "rx"):
@@ -7178,9 +7185,13 @@ class Canvas(QGraphicsView):
                     else:
                         scale_baked_holes(m, lx, ly)   # attached holes too
                     if isinstance(m, Rectangle):
+                        from leathercad.shapes import is_slot
+                        slot = is_slot(m)
                         m.width *= lx
                         m.height *= ly
-                        m.corner_radius *= min(lx, ly)
+                        m.corner_radius = (min(m.width, m.height) / 2.0
+                                           if slot     # round ends kept
+                                           else m.corner_radius * min(lx, ly))
                     elif isinstance(m, Circle):
                         m.rx = m.ry = m.rx * math.sqrt(lx * ly)
                     elif isinstance(m, Ellipse):

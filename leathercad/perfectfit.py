@@ -38,6 +38,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, Optional, Tuple
 
+from .shapes import is_slot  # noqa: F401  (a slot snaps as one: fit_shape)
+
 
 @dataclass
 class Fit:
@@ -316,19 +318,6 @@ def fit_ellipse(rx: float, ry: float, pitch: float, inset: float,
 
 
 # -- shapes ---------------------------------------------------------------------
-def is_slot(shape) -> bool:
-    """Whether ``shape`` is a slot: a rectangle whose corner radius is half
-    its short side, so its ends are round -- as the Slot tool draws one, and
-    as a slot snapped to a perfect fit stays. (A bigger radius, drawn at
-    half, is a rounded rectangle's own, kept as it is.)"""
-    from .shapes import Rectangle
-    if not isinstance(shape, Rectangle):
-        return False
-    short = min(shape.width, shape.height)
-    return (short > 1e-9
-            and abs(shape.corner_radius - short / 2.0) <= 1e-6 * max(1.0, short))
-
-
 def can_fit(shape) -> bool:
     """Whether ``shape`` has perfect sizes at all: a stitched rectangle,
     circle or oval whose holes are still worked out from its outline (not
@@ -349,11 +338,14 @@ def can_fit(shape) -> bool:
     return True
 
 
-def fit_shape(shape, hx: float, hy: float, axis: str = "both") -> Optional[Fit]:
+def fit_shape(shape, hx: float, hy: float, axis: str = "both",
+              slot: Optional[bool] = None) -> Optional[Fit]:
     """The perfect size nearest the half-extents ``hx`` x ``hy`` asked of
     ``shape`` (width / 2 and height / 2; rx and ry), using the shape's own
     pitch, inset and corner style. ``axis`` is which way a grip is pulling
-    ('x', 'y' or 'both'). None when the shape has no perfect sizes."""
+    ('x', 'y' or 'both'). ``slot``: whether a rectangle is a slot (see
+    ``fit_rectangle``) -- a grip reads it as the drag begins -- or None for
+    whether it is one now. None when the shape has no perfect sizes."""
     from .shapes import Rectangle, Circle
     if not can_fit(shape):
         return None
@@ -362,7 +354,7 @@ def fit_shape(shape, hx: float, hy: float, axis: str = "both") -> Optional[Fit]:
     if isinstance(shape, Rectangle):
         return fit_rectangle(2.0 * hx, 2.0 * hy, shape.corner_radius, pitch,
                              inset, getattr(st, "corner_style", "auto"),
-                             slot=is_slot(shape))
+                             slot=is_slot(shape) if slot is None else slot)
     even = getattr(st, "symmetry", "none") in ("vertical", "horizontal")
     start = float(getattr(st, "start_offset", 0.0) or 0.0)
     if isinstance(shape, Circle):

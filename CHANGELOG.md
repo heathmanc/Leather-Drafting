@@ -5,6 +5,14 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## 0.4.27 — 2026-12-06
+
+### Exported SVGs carry the Stitch Hero name
+* **An SVG saved with *File → Export SVG…* now says it came from Stitch
+  Hero.** The comment line at the top of the file gave an old working name
+  instead. You'd only see it by opening the file in a text editor: the
+  drawing, its layers and its sizes are unchanged.
+
 ## 0.4.26 — 2026-12-06
 
 ### Back-to-back symmetry reads a piece as it lies

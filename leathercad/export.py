@@ -479,7 +479,7 @@ def export_svg(doc: Document, path: str, *, margin: float = 6.0,
         f"xmlns:inkscape='http://www.inkscape.org/namespaces/inkscape' "
         f"version='1.1' width='{_fmt(w)}mm' height='{_fmt(h)}mm' "
         f"viewBox='0 0 {_fmt(w)} {_fmt(h)}'>")
-    out.append("  <!-- leathercad export. Units: mm. 1 user unit = 1 mm. -->")
+    out.append("  <!-- Stitch Hero export. Units: mm. 1 user unit = 1 mm. -->")
 
     # Every element, with the colour (= document layer) it is drawn in, the
     # object it came from and its place in cutting order (0 holes, 1 score /

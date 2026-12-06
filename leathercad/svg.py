@@ -95,7 +95,7 @@ class SvgDocument:
             f"version='1.1' width='{_fmt(w)}mm' height='{_fmt(h)}mm' "
             f"viewBox='0 0 {_fmt(w)} {_fmt(h)}'>")
         out.append(
-            f"  <!-- leathercad export. Units: mm. 1 user unit = 1 mm. -->")
+            f"  <!-- Stitch Hero export. Units: mm. 1 user unit = 1 mm. -->")
 
         # holes layer first: a piece is cut free only after its holes
         out.append(f"  <g id='holes' inkscape:groupmode='layer' "

@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.24 — 2026-12-05
 
 ### Stitch round the outside of a slot
 * **A negative inset is an outset.** Type `-4` in *Inset from edge* and the

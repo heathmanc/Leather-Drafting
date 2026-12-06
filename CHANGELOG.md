@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.26 — 2026-12-06
 
 ### Back-to-back symmetry reads a piece as it lies
 * **Each flip is named the way the piece lies in the drawing.** *Edit →

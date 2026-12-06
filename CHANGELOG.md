@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.25 — 2026-12-06
 
 ### Holes round a slot only where it's cut out of a piece
 * **Only a slot inside a piece starts stitched round the outside.** Tick

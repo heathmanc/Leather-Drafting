@@ -9071,28 +9071,31 @@ class Canvas(QGraphicsView):
         from .theme import CANVAS
         sw = CANVAS[getattr(self, "dark", False)]
         painter.fillRect(rect, sw["bg"])
-        # Adaptive grid: pick the finest 10^k step that stays >= ~8 px apart,
-        # so zooming far out over a huge canvas never draws thousands of lines.
-        step = 10.0
-        while step * self._zoom < 8.0:
-            step *= 10.0
-        big = step * 5.0
+        # The grid is drawn on the rulers' own ticks: a light line at every
+        # small tick, a heavier one at every numbered tick, in mm or inches
+        # as the rulers are. The step adapts to the zoom (ticks stay >= ~9 px
+        # apart), so zooming far out never draws thousands of lines. Drawn
+        # without antialiasing, like the rulers, so each line is one crisp
+        # pixel in the very column (row) of its ruler tick.
+        from . import units
+        from .rulers import ticks
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, False)
         minor = QPen(sw["minor"], 0)
         minor.setCosmetic(True)
         major = QPen(sw["major"], 0)
         major.setCosmetic(True)
-        x = math.floor(rect.left() / step) * step
-        while x < rect.right():
-            painter.setPen(major if abs(x % big) < 1e-6 else minor)
+        zoom = abs(self.transform().m11()) or 1.0          # px per mm
+        inches = units.is_inches()
+        for x, numbered in ticks(rect.left(), rect.right(), zoom, inches):
+            painter.setPen(major if numbered else minor)
             painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-            x += step
-        y = math.floor(rect.top() / step) * step
-        while y < rect.bottom():
-            painter.setPen(major if abs(y % big) < 1e-6 else minor)
+        for y, numbered in ticks(rect.top(), rect.bottom(), zoom, inches):
+            painter.setPen(major if numbered else minor)
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-            y += step
         axis = QPen(sw["axis"], 0)
         axis.setCosmetic(True)
         painter.setPen(axis)
         painter.drawLine(QPointF(rect.left(), 0), QPointF(rect.right(), 0))
         painter.drawLine(QPointF(0, rect.top()), QPointF(0, rect.bottom()))
+        painter.restore()

@@ -1,18 +1,24 @@
-"""Millimetre rulers for the canvas + drag-out guides.
+"""Rulers for the canvas (mm or inches) + drag-out guides.
 
-Two thin widgets sit above and left of the canvas, painting adaptive mm ticks
-that track the canvas zoom/pan (they repaint whenever the canvas viewport
-paints). A marker follows the cursor. Press-and-drag *out of a ruler* onto
-the canvas to drop a guide: the top ruler drops a horizontal guide, the left
-ruler a vertical one -- guides are ordinary construction lines (snappable
-along their whole body, never exported, deletable like any shape).
+Two thin widgets sit above and left of the canvas, painting adaptive mm (or
+inch) ticks that track the canvas zoom/pan (they repaint whenever the canvas
+viewport paints). The canvas grid is drawn on these same ticks (``ticks``),
+so a grid line always meets the rulers at a tick. A marker follows the
+cursor. Press-and-drag *out of a ruler* onto the canvas to drop a guide: the
+top ruler drops a horizontal guide, the left ruler a vertical one -- guides
+are ordinary construction lines (snappable along their whole body, never
+exported, deletable like any shape).
 """
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
+
+from .units import MM_PER_IN
 
 THICKNESS = 22          # px
 
@@ -45,6 +51,33 @@ def _nice_step_in(px_per_in: float, min_px: float = 46.0) -> float:
     return _INCH_STEPS[-1]
 
 
+def tick_steps(px_per_mm: float, inches: bool) -> tuple[float, int]:
+    """The rulers' numbered step, in mm, and how many parts the small ticks
+    split it into. 1, 10, 100 ... and 5, 50 ... mm go in fifths; 2, 20, 200
+    ... in quarters, so the small ticks land on round numbers (5 mm, not
+    4 mm). An inch step goes in quarters, or fifths from 5" up (1", 2" ...)."""
+    px_per_mm = max(float(px_per_mm), 1e-6)
+    if inches:
+        step = _nice_step_in(px_per_mm * MM_PER_IN)
+        return step * MM_PER_IN, (5 if step in (5.0, 10.0, 50.0, 100.0) else 4)
+    step = _nice_step(px_per_mm)
+    lead = step / 10.0 ** math.floor(math.log10(step) + 1e-9)
+    return step, (4 if abs(lead - 2.0) < 1e-6 else 5)
+
+
+def ticks(lo: float, hi: float, px_per_mm: float,
+          inches: bool) -> list[tuple[float, bool]]:
+    """Every ruler tick from ``lo`` to ``hi`` mm, as (mm, numbered) pairs.
+    The canvas grid draws a light line at each tick and a heavier one at
+    each numbered tick, so the grid and the rulers always agree."""
+    step, parts = tick_steps(px_per_mm, inches)
+    small = step / parts
+    first = math.ceil(lo / small - 1e-9)
+    last = math.floor(hi / small + 1e-9)
+    return [((i // parts) * step, True) if i % parts == 0 else (i * small, False)
+            for i in range(first, last + 1)]
+
+
 class Ruler(QWidget):
     def __init__(self, canvas, horizontal: bool, parent=None):
         super().__init__(parent)
@@ -71,8 +104,27 @@ class Ruler(QWidget):
         self.update()
 
     # -- painting ---------------------------------------------------------
+    def _offset(self) -> float:
+        """How far the canvas viewport starts from this ruler's edge, in px:
+        the canvas has a frame, so its viewport sits a pixel or so inside it,
+        and a tick drawn at the viewport's position would be that much off."""
+        top = self.window()
+        d = (self.canvas.viewport().mapTo(top, QPointF(0, 0))
+             - self.mapTo(top, QPointF(0, 0)))
+        return d.x() if self.horizontal else d.y()
+
+    def to_px(self, mm: float, offset: float | None = None) -> float:
+        """Where ``mm`` falls along this ruler, in its own pixels -- exactly
+        level with the canvas grid line (or cursor) at that mm. Unrounded,
+        so a tick lands in the same pixel column (row) as the grid line."""
+        t = self.canvas.viewportTransform()
+        at = (t.map(QPointF(mm, 0.0)).x() if self.horizontal
+              else t.map(QPointF(0.0, mm)).y())
+        return at + (self._offset() if offset is None else offset)
+
     def paintEvent(self, ev):
         from .theme import RULER
+        from . import units
         sw = RULER[getattr(self.canvas, "dark", False)]
         bg, fg, tick = sw["bg"], sw["fg"], sw["tick"]
         p = QPainter(self)
@@ -80,46 +132,31 @@ class Ruler(QWidget):
         p.setPen(QPen(tick, 1))
         c = self.canvas
         vp = c.viewport()
-        # scene mm across the ruler
+        # scene mm across the canvas
         if self.horizontal:
             a = c.mapToScene(0, 0).x()
             b = c.mapToScene(vp.width(), 0).x()
-            length = self.width()
         else:
             a = c.mapToScene(0, 0).y()
             b = c.mapToScene(0, vp.height()).y()
-            length = self.height()
         lo, hi = min(a, b), max(a, b)
-        span = max(hi - lo, 1e-6)
-        px_per_mm = length / span
-        from . import units
+        zoom = abs(c.transform().m11()) or 1.0      # px per mm, as the grid
         inches = units.is_inches()
-        if inches:
-            step = _nice_step_in(px_per_mm * units.MM_PER_IN) * units.MM_PER_IN
-            minors = 4                       # quarters of an inch division
-        else:
-            step = _nice_step(px_per_mm)
-            minors = 5
+        step, _parts = tick_steps(zoom, inches)
+        off = self._offset()
         font = QFont()
         font.setPixelSize(9)
         p.setFont(font)
 
-        def to_px(mm: float) -> float:
-            if self.horizontal:
-                return c.mapFromScene(QPointF(mm, 0)).x()
-            return c.mapFromScene(QPointF(0, mm)).y()
-
-        import math
-        t = math.floor(lo / step) * step
-        while t <= hi + step:
-            px = to_px(t)
-            minor = step / minors
-            for k in range(1, minors):
-                mpx = to_px(t + k * minor)
+        # one numbered step either side, so a label cut by the edge still shows
+        for t, numbered in ticks(lo - step, hi + step, zoom, inches):
+            px = self.to_px(t, off)
+            if not numbered:
                 if self.horizontal:
-                    p.drawLine(QPointF(mpx, THICKNESS - 5), QPointF(mpx, THICKNESS))
+                    p.drawLine(QPointF(px, THICKNESS - 5), QPointF(px, THICKNESS))
                 else:
-                    p.drawLine(QPointF(THICKNESS - 5, mpx), QPointF(THICKNESS, mpx))
+                    p.drawLine(QPointF(THICKNESS - 5, px), QPointF(THICKNESS, px))
+                continue
             label = units.fmt_num(t, 3) if inches else f"{t:g}"
             if self.horizontal:
                 p.drawLine(QPointF(px, THICKNESS - 10), QPointF(px, THICKNESS))
@@ -137,11 +174,10 @@ class Ruler(QWidget):
                            Qt.AlignLeft | Qt.AlignVCenter, label)
                 p.restore()
                 p.setPen(QPen(tick, 1))
-            t += step
 
         if self._cursor_mm is not None:
             p.setPen(QPen(_MARK, 1))
-            px = to_px(self._cursor_mm)
+            px = self.to_px(self._cursor_mm, off)
             if self.horizontal:
                 p.drawLine(QPointF(px, 0), QPointF(px, THICKNESS))
             else:

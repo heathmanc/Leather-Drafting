@@ -258,7 +258,8 @@ class MainWindow(QMainWindow):
         grid = QGridLayout(frame)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(0)
-        corner = QLabel("mm")
+        from . import units as U
+        corner = QLabel("in" if U.is_inches() else "mm")   # the rulers' unit
         corner.setFixedSize(THICKNESS, THICKNESS)
         corner.setAlignment(Qt.AlignCenter)
         corner.setStyleSheet("background:#f6f6f4;color:#6e6e70;font-size:9px;")
@@ -281,6 +282,13 @@ class MainWindow(QMainWindow):
         col.addWidget(self.update_bar)
         col.addWidget(frame, 1)
         return box
+
+    def _sync_ruler_corner(self) -> None:
+        """The box where the rulers meet names the unit they're in."""
+        from . import units as U
+        corner = getattr(self, "_ruler_corner", None)
+        if corner is not None:
+            corner.setText("in" if U.is_inches() else "mm")
 
     def _set_rulers_visible(self, on: bool) -> None:
         for w in (self.ruler_h, self.ruler_v, self._ruler_corner):
@@ -1104,6 +1112,7 @@ class MainWindow(QMainWindow):
         (self.act_unit_in if saved == "in" else self.act_unit_mm).setChecked(True)
         _units.set_current(saved)
         self._fill_grid_combo()
+        self._sync_ruler_corner()
         vm.addSeparator()
         self.act_dark = QAction("Dark theme", self)
         self.act_dark.setCheckable(True)
@@ -1354,6 +1363,7 @@ class MainWindow(QMainWindow):
         U.set_current(unit)
         self._settings().setValue("units", U.current())
         self._fill_grid_combo()
+        self._sync_ruler_corner()
         self.canvas.update_dimensions()
         for r in (getattr(self, "ruler_h", None), getattr(self, "ruler_v", None)):
             if r is not None:

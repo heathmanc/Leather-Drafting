@@ -5,6 +5,24 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### The grid lines up with the rulers
+* **Every grid line meets the rulers at a tick.** The grid was always drawn
+  in 10 mm squares, whatever the rulers showed. In inches only the zero
+  line matched, and at some zooms in millimetres half the grid lines fell
+  between ticks, with the rulers counting in 20 mm and 4 mm ticks. The grid
+  is now drawn on the rulers' own ticks, at any zoom, in millimetres or
+  inches: a light line at every small tick and a heavier one at every
+  numbered tick.
+* **The rulers are no longer a pixel off.** Their ticks were drawn a pixel
+  left of (and above) the place they mark.
+* A ruler counting in 20s splits each step in quarters, so its small ticks
+  fall on round numbers: 5 mm, not 4 mm. Grid lines are drawn one crisp
+  pixel wide.
+* The box where the rulers meet says "in" when they're in inches. It always
+  said "mm".
+
 ## 0.4.27 — 2026-12-06
 
 ### Exported SVGs carry the Stitch Hero name

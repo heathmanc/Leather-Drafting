@@ -553,6 +553,8 @@ class Canvas(QGraphicsView):
         self._snap_cache = None   # static snap nodes captured at drag start
         self._snap_lines = None   # ...and the lines it lands on (_guide_lines)
         self._snap_held = None    # what a dragged piece sits on (snap_move)
+        self._press_vp = None     # where a Select press was (viewport px)...
+        self._release_dragged = False   # ...and whether its release is a drag
         self._vertex_snap = None  # a node drag's targets (see begin_node_snap)
         self._snap_grid = None    # same nodes bucketed for O(1) lookup
         self._snap_cell = 1.0     # grid cell size == snap threshold (mm)
@@ -1757,16 +1759,25 @@ class Canvas(QGraphicsView):
         self._nonmovable_members = list(members)
 
     # A round thing grabbed this close (px) to a point on its rim snaps by
-    # that point; grabbed anywhere else it snaps by its centre. A
-    # construction line grabbed this close to a point (an end, its middle,
-    # a point of a piece grouped with it) snaps by that point; grabbed
-    # anywhere else along it, by the spot it was grabbed at.
+    # that point; grabbed anywhere else it snaps by its centre.
     _RIM_GRAB_PX = 10.0
+    # A construction line grabbed this close (px, about a centimetre on
+    # screen) to a point -- an end, its middle, a point of a piece grouped
+    # with it -- snaps by that point; grabbed further along it, by the spot
+    # it was grabbed at. It was the rim's 10 px: zoomed in to centre a slot
+    # on a guide, a line across the slot grabbed a millimetre off its middle
+    # snapped by that spot -- the spot landed on the guide's middle, the
+    # slot's centre a millimetre beside it, the snap mark looking right.
+    _GUIDE_GRAB_PX = 40.0
     # A moved piece snapped onto a point (or a line) stays on it until the
     # pointer is this much (px) further off than the reach that caught it;
     # another point takes it only once this much nearer (see snap_move).
     _SNAP_HOLD_PX = 8.0
     _SNAP_SWITCH_PX = 4.0
+    # A press let go within this many pixels (across plus down) of where it
+    # was pressed is a click, however the hand wobbled; any further, a drag
+    # -- even one that a snap held still (see mouseReleaseEvent).
+    _CLICK_SLOP_PX = 3
 
     def _grab_source(self, item, offsets, kinds, press, origin):
         """The one point of a dragged item (or move-group) that snaps:
@@ -1775,9 +1786,10 @@ class Canvas(QGraphicsView):
         each move, so the shape jumped to whichever pair happened to line up
         -- often a far corner, a long way from the pointer. A circle, oval or
         hole snaps by its centre unless it was grabbed right on a rim point.
-        A construction line grabbed along it, away from its points, snaps by
-        the spot grabbed (kind ``"line"``): its nearest point could be far
-        from the pointer, so it seemed to snap to nothing.
+        A construction line grabbed along it, away from its points (further
+        than _GUIDE_GRAB_PX), snaps by the spot grabbed (kind ``"line"``):
+        its nearest point could be far from the pointer, so it seemed to
+        snap to nothing.
         ``(None, None)`` without a grab point: every node is tried, as
         before."""
         if press is None or not offsets:
@@ -1793,7 +1805,8 @@ class Canvas(QGraphicsView):
                           None)
                 if ci is not None:
                     i, kind = ci, "center"
-        elif d2 > near and self._is_open_guide(item):
+        elif (d2 > (self._GUIDE_GRAB_PX / max(self._zoom, 1e-6)) ** 2
+              and self._is_open_guide(item)):
             spot = self._grabbed_spot(item, press)
             if spot is not None:
                 return Vec2(spot.x - origin.x(), spot.y - origin.y()), "line"
@@ -2991,15 +3004,26 @@ class Canvas(QGraphicsView):
             event.accept()
             return
         pend, self._click_pick = getattr(self, "_click_pick", None), None
+        # A drag is the pointer moving, not something moving: a selection
+        # dragged and held still by what it snapped to used to be taken for
+        # a plain click -- and the item behind the pointer got selected (or
+        # a Ctrl-pressed item deselected) as it was let go.
+        pressed_at, self._press_vp = getattr(self, "_press_vp", None), None
+        self._release_dragged = (
+            pressed_at is not None
+            and (event.position().toPoint() - pressed_at).manhattanLength()
+            > self._CLICK_SLOP_PX)
         super().mouseReleaseEvent(event)
         if (pend is not None and event.button() == Qt.LeftButton
-                and not self._moved_during_press and _alive(pend)):
+                and not self._moved_during_press
+                and not self._release_dragged and _alive(pend)):
             # a plain click inside a multi-selection (the press went to a
             # selected item so that a drag would move them all): the click
             # itself means the nearest item, on its own
             self.scene_obj.clearSelection()
             pend.setSelected(True)
             self.select_group_of(pend)
+        self._release_dragged = False
         if event.button() == Qt.LeftButton and self._moved_during_press:
             self._moved_during_press = False
             self._emit_commit()
@@ -9121,7 +9145,25 @@ class Canvas(QGraphicsView):
         chosen item is lifted to the top just for the press (it then owns
         the drag) and put back."""
         vp = event.position().toPoint()
+        self._press_vp = QPoint(vp)        # a click or a drag? (the release)
         cands = self.pick_candidates(vp)
+        if (len(cands) > 1 and not cands[0].isSelected()
+                and not event.modifiers() & (Qt.ControlModifier
+                                             | Qt.ShiftModifier
+                                             | Qt.AltModifier)):
+            # Two things just as near -- a centre line drawn along a guide:
+            # the one already selected is the one meant. The topmost used
+            # to win, so a press on a selected line took the guide under it.
+            # (Ctrl / Shift add to the selection: there it's the other.)
+            sp = self.mapToScene(vp)
+            tol = 0.5 / max(self._zoom, 1e-6)
+            d0 = self._pick_distance(cands[0], sp)
+            for k in range(1, len(cands)):
+                if self._pick_distance(cands[k], sp) > d0 + tol:
+                    break
+                if cands[k].isSelected():
+                    cands.insert(0, cands.pop(k))
+                    break
         self._click_pick = None
         target = None
         say = None
@@ -9227,8 +9269,9 @@ class Canvas(QGraphicsView):
         release, dropping the rest of its group from the highlight. Restore the
         whole group so a template always reads (and behaves) as one object."""
         toggle, self._multi_toggle = self._multi_toggle, None
-        if self._moved_during_press or not _alive(item):
-            return
+        if (self._moved_during_press or getattr(self, "_release_dragged", False)
+                or not _alive(item)):
+            return              # (a drag: Qt left the selection as it was)
         gid = getattr(self._item_model(item), "group_id", None)
         if toggle is not None and toggle[0] is item:
             want = not toggle[1]                 # select / deselect it ALL

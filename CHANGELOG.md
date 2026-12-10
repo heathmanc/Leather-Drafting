@@ -5,6 +5,28 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Centring on construction lines lands exactly
+* **A construction line grabbed near its middle snaps by its middle.**
+  Zoomed in to centre a slot on a guide, with a line drawn across the
+  slot's middle and moved with it, the line grabbed a millimetre off its
+  middle snapped by the spot you grabbed. That spot landed on the guide's
+  middle and the snap mark looked right, but the slot's centre ended a
+  millimetre beside it, so its ring of holes didn't line up. A line
+  grabbed within about a centimetre (on screen) of its middle or an end now
+  snaps by that point. A long guide grabbed further along still snaps by
+  the spot you grabbed.
+* **Letting go of a drag no longer selects what's behind it.** With
+  several things selected, a drag that a snap held still was taken for a
+  click, and the thing nearest the pointer was selected instead. Only a
+  release within 3 pixels of the press is a click now.
+* **A click on a selected line lying along a guide keeps the line.** Two
+  things just as near went to the one drawn last, so a click on a selected
+  centre line picked the guide under it. A plain click keeps the one
+  already selected; Ctrl+click still adds the other, and Alt+click still
+  steps through them.
+
 ## 0.4.33 — 2026-12-10
 
 ### A moved piece stays where it snapped

@@ -39,7 +39,7 @@ from .valueboxes import ValueBoxes
 from .items import (ShapeItem, StitchLineItem, VertexHandle, HoleItem,
                     ResizeHandle, RotateHandle, SelectionRotateHandle,
                     DimensionItem, TextItem,
-                    bake_text_contours)
+                    bake_text_contours, DOT_PX)
 
 try:
     import shiboken6
@@ -9057,6 +9057,12 @@ class Canvas(QGraphicsView):
             return max(0.0, math.hypot(sp.x() - c.x(), sp.y() - c.y())
                        - it.hole.hole_diameter / 2.0)
         lp = it.mapFromScene(sp)
+        if isinstance(it, ShapeItem) and it._dot is not None:
+            # a shape with no size is drawn as a mark DOT_PX round: on it
+            # is on it, as on a line
+            c = it._dot
+            return max(0.0, math.hypot(lp.x() - c.x(), lp.y() - c.y())
+                       - DOT_PX / max(self._zoom, 1e-6))
         if isinstance(it, ShapeItem):          # its outline, or its own holes
             return min(self._poly_dist(lp, [it._outline],
                                        bool(getattr(it, "_closed", True))),

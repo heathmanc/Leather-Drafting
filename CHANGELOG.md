@@ -18,6 +18,15 @@ a macOS build was made only for some).
   clearly nearer. How close you have to come for a point to catch is the
   same as before.
 
+### Lines with no length can be found and deleted
+* **A line whose two ends are in one place shows as a small ring with a
+  cross through it.** Nothing was drawn for it before, and a click or a
+  box went straight through it, so it could sit in a drawing unseen, and
+  a 1:1 PDF listed it as a piece of 0 × 0 mm. The mark is the same size
+  at any zoom: click it, or draw a box round it, and press Delete. A
+  circle with no radius gets the same mark. Hover over one to see what it
+  is.
+
 ## 0.4.32 — 2026-12-10
 
 ### Fold lines stay out of laser files

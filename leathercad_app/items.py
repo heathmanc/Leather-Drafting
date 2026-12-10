@@ -28,6 +28,25 @@ OUTLINE_HIT_MM = 3.5
 # completely, at any zoom.
 HIT_PX = 5.0
 
+# A shape with no size -- a line whose ends are in one place, a circle with
+# no radius -- draws nothing, and a band round its outline has no area: it
+# could be neither seen nor picked, so it couldn't be deleted. All its
+# points within NO_SIZE_MM of each other, it is drawn as a ring with a cross
+# through it, DOT_PX (screen pixels) round, at any zoom, and picked by that.
+NO_SIZE_MM = 0.01
+DOT_PX = 6.0
+
+
+def no_size_point(poly: QPolygonF) -> Optional[QPointF]:
+    """Where a shape with no size sits (the middle of its outline ``poly``),
+    or None when it has a size -- or no points at all."""
+    if poly.size() == 0:
+        return None
+    r = poly.boundingRect()
+    if r.width() > NO_SIZE_MM or r.height() > NO_SIZE_MM:
+        return None
+    return r.center()
+
 
 def hit_half_width(canvas) -> float:
     """Half the width (mm) of the pick zone round a line at ``canvas``'s
@@ -1212,6 +1231,7 @@ class ShapeItem(QGraphicsItem):
         self._hit_shape = None       # stroked hit band, built on first hit test
         self._outline_lod = None     # simplified outline for zoomed-out paints
         self._closed = True
+        self._dot = None             # where it sits, if it has no size
         self.setFlags(
             QGraphicsItem.ItemIsSelectable
             | QGraphicsItem.ItemIsMovable
@@ -1245,6 +1265,24 @@ class ShapeItem(QGraphicsItem):
             self._closed = path.closed
             self._hit_shape = None
             self._outline_lod = None
+            dot = no_size_point(self._outline)
+            if not local:
+                # every edge had no length, so the path dropped them all and
+                # left no outline at all: it sits where its own points are
+                # (a line's two ends in one place), or at its origin
+                own = (getattr(self.model, "points", None)
+                       or getattr(self.model, "nodes", None) or [])
+                dot = no_size_point(
+                    _qpoly([t.apply_dir(p) for p in own]) if own
+                    else QPolygonF([QPointF(0.0, 0.0)]))
+            if (dot is None) != (self._dot is None):
+                from leathercad.shapes import PathShape, EditablePath
+                line = isinstance(self.model, (PathShape, EditablePath))
+                self.setToolTip("" if dot is None else (
+                    ("A line with no length" if line
+                     else "A shape with no size")
+                    + ": nothing to cut. Select it and press Delete."))
+            self._dot = dot
             # snap targets from REAL geometry (Fusion / LightBurn style):
             # endpoints, edge/arc midpoints, arc & shape centres and circle
             # quadrants -- not bounding-box corners, which don't sit on a
@@ -1345,7 +1383,11 @@ class ShapeItem(QGraphicsItem):
         keep-out ring -- without the zoom-dependent stroke pad of
         ``boundingRect``; what 'fit to content' measures."""
         r = self._outline.boundingRect()
-        if self._curve is not None:            # (a hair beyond the sides)
+        if self._dot is not None:
+            # no size: where its mark is (an outline with no points at all
+            # measures as a box at the item's origin, not where it sits)
+            r = QRectF(self._dot, self._dot)
+        elif self._curve is not None:          # (a hair beyond the sides)
             r = r.united(self._curve.boundingRect())
         holes = getattr(self, "_holes_path", None)
         if holes is not None:
@@ -1375,6 +1417,8 @@ class ShapeItem(QGraphicsItem):
             return 1.0
         zoom = max(float(getattr(c, "_zoom", 1.0)), 1e-6)
         widest = c.outline_width(True) + 1.5      # the unsewn-edge dots
+        if self._dot is not None:                 # the mark of no size
+            widest = max(widest, 2.0 * DOT_PX + c.outline_width(True))
         return (widest / 2.0 + 2.0) / zoom
 
     def refresh_pad(self) -> None:
@@ -1396,9 +1440,20 @@ class ShapeItem(QGraphicsItem):
         # Stroked once per outline: a rubber band asks every item for this on
         # every mouse move.
         half = hit_half_width(self.canvas)
+        dot = self._dot
+        if dot is not None:
+            # no size: no band to stroke -- its mark is what's picked, by a
+            # click or a box, as wide on screen as it is drawn
+            zoom = float(getattr(self.canvas, "_zoom", 0.0) or 0.0)
+            half = max(half, DOT_PX / zoom if zoom > 1e-9 else 0.0)
         if self._hit_shape is None or getattr(self, "_hit_half", None) != half:
-            self._hit_shape = _outline_hit_shape(
-                self._outline, closed=getattr(self, "_closed", True), half=half)
+            if dot is not None:
+                self._hit_shape = QPainterPath()
+                self._hit_shape.addEllipse(dot, half, half)
+            else:
+                self._hit_shape = _outline_hit_shape(
+                    self._outline, closed=getattr(self, "_closed", True),
+                    half=half)
             self._hit_half = half          # rebuilt when a zoom changes it
         return self._hit_shape
 
@@ -1502,7 +1557,20 @@ class ShapeItem(QGraphicsItem):
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
         poly = self._outline
-        if self._curve is not None:
+        if self._dot is not None:
+            # no size, so nothing would show: a ring with a cross through
+            # it, the same size on screen at any zoom, so it can be found
+            # and deleted
+            if outline_vis:
+                c = self._dot
+                r = DOT_PX / max(lod, 1e-9)
+                k = 0.7071 * r
+                painter.drawEllipse(c, r, r)
+                painter.drawLine(QPointF(c.x() - k, c.y() - k),
+                                 QPointF(c.x() + k, c.y() + k))
+                painter.drawLine(QPointF(c.x() - k, c.y() + k),
+                                 QPointF(c.x() + k, c.y() - k))
+        elif self._curve is not None:
             # arcs and circles as curves: round however far you zoom in
             if outline_vis:
                 painter.drawPath(self._curve)
@@ -1568,7 +1636,7 @@ class ShapeItem(QGraphicsItem):
         # a dashed bounding box only for CLOSED shapes -- open segments (lines,
         # arcs from a broken-apart piece) are shown selected by their recoloured
         # outline instead, so you don't get a box floating around every corner.
-        if selected and getattr(self, "_closed", True):
+        if selected and getattr(self, "_closed", True) and self._dot is None:
             sel = QPen(QColor(30, 140, 255), 0, Qt.DashLine)
             sel.setCosmetic(True)
             painter.setPen(sel)

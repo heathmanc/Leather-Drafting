@@ -724,7 +724,7 @@ Each fold line has a row on the **Folds** tab:
 | | |
 |---|---|
 | **Fold** | its letter and name. Untick it to leave that fold flat for now |
-| **Step** | when it folds: 1 first. Give two folds the same step and they fold together. **▲ Earlier** and **▼ Later** move the chosen fold a step |
+| **Step** | when it folds: 1 first, one fold at a time, each finished before the next starts. Type a step to move the fold there; the others make room. **▲ Earlier** and **▼ Later** move the chosen fold a step. On the model, a tag beside each fold's letter says its step, filled in while that fold is folding |
 | **Folds to** | **Front**: the front faces of the leather come together. **Back**: the backs do. **Flip** swaps it |
 | **Angle** | how far: 90° stands a panel up, 180° lays it flat on the next |
 | **Radius** | the inside radius of this bend. **Auto** uses the piece's Bend radius (step down past 0, or type `auto`, to go back to it) |

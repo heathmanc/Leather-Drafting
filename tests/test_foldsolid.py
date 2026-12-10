@@ -200,10 +200,14 @@ def test_steps_and_how_far_each_fold_has_gone():
     assert lay.fractions(0.5) == [0.5, 0.0]
     assert lay.fractions(1.25) == [1.0, 0.25]
     assert lay.fractions(2.0) == [1.0, 1.0]
-    together = _trifold(order=(1, 1))
-    assert together.steps == [1, 1] and together.n_steps == 1
+    # one fold at a time: two given the same step fold one after the other,
+    # in the order they're listed -- never the second starting before the
+    # first has finished
+    same = _trifold(order=(1, 1))
+    assert same.steps == [1, 2] and same.n_steps == 2
+    assert same.fractions(0.5) == [0.5, 0.0]
     f = [fs.FoldLine((0, 0), (1, 0), order=o) for o in (0, 5, 0, 2, 5)]
-    assert fs.fold_steps(f, [True] * 5) == [3, 2, 4, 1, 2]
+    assert fs.fold_steps(f, [True] * 5) == [4, 2, 5, 1, 3]
     assert fs.fold_steps(f, [True, False, True, True, True]) == [3, 0, 4, 1,
                                                                  2]
 

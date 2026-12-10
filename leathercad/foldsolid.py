@@ -456,20 +456,17 @@ def letter(k: int) -> str:
 
 def fold_steps(folds: Sequence[FoldLine], live: Sequence[bool]) -> List[int]:
     """The step (1, 2...) each fold is made at, 0 for one that isn't made.
-    Folds given the same ``order`` fold together; those given none come
-    after the rest, one at a time."""
-    given = sorted({f.order for f, on in zip(folds, live)
-                    if on and f.order > 0})
-    rank = {o: k + 1 for k, o in enumerate(given)}
-    steps, nxt = [], len(given)
-    for f, on in zip(folds, live):
-        if not on:
-            steps.append(0)
-        elif f.order > 0:
-            steps.append(rank[f.order])
-        else:
-            nxt += 1
-            steps.append(nxt)
+    One fold at a time, each finished before the next starts: by their
+    ``order``, folds given the same one in the order they are listed, and
+    those given none after the rest. (Folds of one order used to fold
+    together, which looked like a fold starting before the one before it
+    had finished -- and a typed step gave two folds one by accident.)"""
+    made = [k for k, on in enumerate(live) if on]
+    made.sort(key=lambda k: (folds[k].order if folds[k].order > 0
+                             else math.inf, k))
+    steps = [0] * len(folds)
+    for step, k in enumerate(made, 1):
+        steps[k] = step
     return steps
 
 

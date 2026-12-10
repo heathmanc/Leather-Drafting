@@ -686,20 +686,20 @@ def test_steps_of_two_folds_typed_for_a_stack_are_one_undo_step(
     try:
         assert dlg.layout_.n_steps == 2
         assert [f.order for f in dlg.folds] == [1, 2]
-        dlg.table.cellWidget(1, 1).setValue(1)    # together with the first
-        assert [f.order for f in dlg.folds] == [1, 1]
-        assert dlg.layout_.n_steps == 1
-        assert [s.fold_order for s in win.doc.shapes[2:]] == [1, 1]
-        dlg.table.selectRow(0)
-        dlg.btn_later.click()                     # ... and after it
+        dlg.table.cellWidget(1, 1).setValue(1)    # the second goes first
         assert [f.order for f in dlg.folds] == [2, 1]
+        assert dlg.layout_.n_steps == 2           # one at a time, still
         assert [s.fold_order for s in win.doc.shapes[2:]] == [2, 1]
-        dlg.table.cellWidget(0, 1).setValue(1)
-        assert dlg.layout_.n_steps == 1
+        dlg.table.selectRow(0)
+        dlg.btn_earlier.click()                   # ... and back again
+        assert [f.order for f in dlg.folds] == [1, 2]
+        assert [s.fold_order for s in win.doc.shapes[2:]] == [1, 2]
+        dlg.table.cellWidget(0, 1).setValue(2)
+        assert [f.order for f in dlg.folds] == [2, 1]
         dlg._flush_commit()
         assert _steps(win) == 1
         assert dlg.view.caption == ("Put together  ·  2 pieces, 3 mm "
-                                    "thick  ·  1 step to fold")
+                                    "thick  ·  2 steps to fold")
     finally:
         _shut(win)
 

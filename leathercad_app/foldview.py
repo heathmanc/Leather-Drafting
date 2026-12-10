@@ -1410,6 +1410,33 @@ def _paint_labels(p, scene, look, discs, eye, m, selected, looks=None):
         p.setPen(QColor(255, 255, 255))
         p.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), Qt.AlignCenter,
                    fold.label)
+        if layout.steps[fi]:
+            _paint_step_tag(p, c, r, layout.steps[fi], colour, ghost,
+                            0.0 < scene.fractions[fi] < 1.0)
+
+
+def _paint_step_tag(p: QPainter, c: QPointF, r: float, step: int,
+                    colour: QColor, ghost: bool, folding: bool) -> None:
+    """The step a fold is made at, on a tag beside its letter -- filled in
+    its colour while it folds, so which fold goes when can be seen on the
+    model itself and not only in the table."""
+    text = f"step {step}"
+    font = p.font()
+    small = QFont(font)
+    small.setPointSizeF(8.0)
+    p.setFont(small)
+    fm = p.fontMetrics()
+    tag = QRectF(c.x() + r + 2.0, c.y() - 8.0,
+                 fm.horizontalAdvance(text) + 10.0, 16.0)
+    ink = QColor(colour)
+    ink.setAlpha(255 if not ghost else 120)
+    paper = QColor(255, 255, 255, 235 if not ghost else 120)
+    p.setPen(QPen(ink, 1.2))
+    p.setBrush(QBrush(ink if folding else paper))
+    p.drawRoundedRect(tag, 8.0, 8.0)
+    p.setPen(paper if folding else ink)
+    p.drawText(tag, Qt.AlignCenter, text)
+    p.setFont(font)
 
 
 def sheet_looks(layout, look: Look, leathers=None, made=None) -> dict:
@@ -1909,10 +1936,16 @@ class FoldView(QWidget):
         fm = p.fontMetrics()
         used = 0
         if self.caption:
+            # what is shown -- the step, while it folds -- reads first
+            strong = QFont(font)
+            strong.setBold(True)
+            strong.setPointSizeF(10.5)
+            p.setFont(strong)
             p.setPen(look.text)
             p.drawText(QRectF(12, 8, w - 24, 22),
                        Qt.AlignLeft | Qt.AlignVCenter, self.caption)
-            used = fm.horizontalAdvance(self.caption) + 24
+            used = p.fontMetrics().horizontalAdvance(self.caption) + 24
+            p.setFont(font)
         if fm.horizontalAdvance(_HINT) <= w - 24 - used:
             p.setPen(look.faint)               # how to move it, if it fits
             p.drawText(QRectF(12, 8, w - 24, 22),

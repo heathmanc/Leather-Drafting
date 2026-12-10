@@ -286,10 +286,13 @@ def test_order_direction_angle_and_radius_change_the_model_and_the_lines(qapp):
         assert _heights(dlg.layout_) == [4.0, 0.0, 2.0]
         assert (a.fold_order, b.fold_order) == (2, 1)
         assert t.cellWidget(0, 4).text() == "Auto (1 mm)"
-        # the same step: together
+        # a typed step moves the fold there and the other makes room: one
+        # fold at a time, never two at once
         t.cellWidget(0, 1).setValue(1)
-        assert dlg.layout_.steps == [1, 1] and dlg.layout_.n_steps == 1
+        assert dlg.layout_.steps == [1, 2] and dlg.layout_.n_steps == 2
+        assert t.cellWidget(1, 1).value() == 2
         t.cellWidget(0, 1).setValue(2)
+        assert dlg.layout_.steps == [2, 1]
         # A to the back: it goes under instead, and nothing is in its way
         t.cellWidget(0, 2).setCurrentIndex(1)
         assert dlg.folds[0].direction == -1 and a.fold_dir == "back"
@@ -705,9 +708,9 @@ def test_earlier_later_flip_and_untick(qapp):
             [2, 1, 3]
         assert [s.fold_order for s in sorted(
             _folds(doc), key=lambda s: s.name)] == [2, 1, 3]
-        # sharing a step, then stepping out of it on its own
+        # a typed step moves it there, and the others make room
         dlg.table.cellWidget(0, 1).setValue(1)
-        assert [f.order for f in dlg.folds] == [1, 1, 3]
+        assert [f.order for f in dlg.folds] == [1, 2, 3]
         dlg._move(1)
         assert [f.order for f in dlg.folds] == [2, 1, 3]
         dlg._flip()
@@ -720,6 +723,54 @@ def test_earlier_later_flip_and_untick(qapp):
         assert dlg.layout_.steps == [0, 1, 2] and dlg.layout_.n_steps == 2
         assert dlg.table.item(0, 5).text() == "flat"
         assert (extra.fold_dir, extra.fold_angle) == before
+    finally:
+        dlg.close()
+
+
+def test_folds_given_one_step_fold_one_at_a_time(qapp):
+    """Two folds given the same step folded at once -- it looked like a
+    fold starting before the one before it had finished, and a typed step
+    gave two folds one by accident. Each now has a step of its own."""
+    doc = _trifold()
+    doc.shapes.append(_line((40, 0), (40, 100), "Extra", angle=90.0, order=2))
+    dlg = _dialog(doc)
+    try:
+        # A (Extra) and C (Right fold) were both 2: A first, as listed
+        assert [f.order for f in dlg.folds] == [2, 1, 3]
+        lay = dlg.layout_
+        assert lay.steps == [2, 1, 3] and lay.n_steps == 3
+        assert lay.fractions(1.5) == [0.5, 1.0, 0.0]   # A folds on its own
+    finally:
+        dlg.close()
+
+
+def test_the_caption_says_the_step_the_model_is_at(qapp):
+    """On one fold stops with that fold made: the caption named the next
+    step, which hadn't started."""
+    dlg = _dialog(_trifold())
+    try:
+        dlg._step(1)
+        assert dlg.view.caption == ("Step 1 of 2:  fold A to the front "
+                                    "180°  ·  done")
+        dlg.slider.setValue(300)
+        assert dlg.view.caption == "Step 2 of 2:  fold B to the front 180°"
+    finally:
+        dlg.close()
+
+
+def test_each_fold_shows_its_step_on_the_model(qapp, monkeypatch):
+    from leathercad_app import foldview
+    seen = []
+    monkeypatch.setattr(
+        foldview, "_paint_step_tag",
+        lambda p, c, r, step, colour, ghost, folding:
+        seen.append((step, folding)))
+    dlg = _dialog(_trifold())
+    try:
+        dlg._go(0.5)                       # A folding, B still to come
+        seen.clear()
+        dlg.view.grab()
+        assert sorted(seen) == [(1, True), (2, False)]
     finally:
         dlg.close()
 

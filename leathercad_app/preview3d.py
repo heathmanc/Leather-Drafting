@@ -910,8 +910,8 @@ class FoldPreviewDialog(QDialog):
             ["Fold", "Step", "Folds to", "Angle", "Radius", "Leather used"])
         for col, tip in enumerate((
                 "Untick a fold to leave it flat",
-                "When it folds: 1 first. Folds with the same step fold "
-                "together",
+                "When it folds: 1 first. One fold at a time, each "
+                "finished before the next starts",
                 "Front: the front faces of the leather (the side the "
                 "pattern is drawn on) come together. Back: the backs do",
                 "How far it folds: 90° stands a panel up, 180° lays it "
@@ -1212,8 +1212,9 @@ class FoldPreviewDialog(QDialog):
         return self.pieces
 
     def _number_steps(self):
-        """Give every fold a step: those with one keep their order (the
-        same number still means together), the rest follow, one at a time."""
+        """Give every fold a step of its own: those with one in their order
+        (two that shared a step one after the other, as listed), the rest
+        after them -- they fold one at a time."""
         steps = fs.fold_steps(self.folds, [True] * len(self.folds))
         for f, s in zip(self.folds, steps):
             f.order = s
@@ -1250,8 +1251,8 @@ class FoldPreviewDialog(QDialog):
             step.setRange(1, n)
             step.setValue(max(1, min(n, f.order)))
             step.setKeyboardTracking(False)     # (read when typed in full)
-            step.setToolTip("When it folds: 1 is first. Give two folds the "
-                            "same step to fold them together")
+            step.setToolTip("When it folds: 1 is first. Type a step to move "
+                            "the fold there; the others make room")
             step.valueChanged.connect(lambda v, r=row: self._set(r, "order",
                                                                  int(v)))
             t.setCellWidget(row, 1, self._own(step, row))
@@ -1325,6 +1326,9 @@ class FoldPreviewDialog(QDialog):
         """A value changed in the table."""
         if self._busy or not 0 <= row < len(self.folds):
             return
+        if what == "order":
+            self._place(row, int(value))
+            return
         f = self.folds[row]
         if getattr(f, what) == value:
             return
@@ -1394,18 +1398,27 @@ class FoldPreviewDialog(QDialog):
             b.setEnabled(on)
 
     def _move(self, by: int):
-        """Fold the chosen fold a step sooner (-1) or later (1): past the
-        folds of the next step, or out on its own if it shared a step."""
+        """Fold the chosen fold a step sooner (-1) or later (1)."""
         row = self.selected_fold()
         if row < 0:
             return
-        f = self.folds[row]
-        alone = sum(1 for g in self.folds if g.order == f.order) == 1
-        keys = [float(g.order) for g in self.folds]
-        keys[row] += by * (1.5 if alone else 0.5)
-        ranks = {v: k + 1 for k, v in enumerate(sorted(set(keys)))}
-        for g, v in zip(self.folds, keys):
-            g.order = ranks[v]
+        self._place(row, self.folds[row].order + by)
+
+    def _place(self, row: int, step: int):
+        """Fold the fold of ``row`` at ``step``; the others keep their order
+        round it. A fold to a step: they fold one at a time, so a typed
+        step moves the fold there -- it used to share the step with the
+        fold already at it, and the two folded at once."""
+        n = len(self.folds)
+        step = max(1, min(n, step))
+        seq = sorted(range(n), key=lambda k: (self.folds[k].order
+                                              or math.inf, k))
+        seq.remove(row)
+        seq.insert(step - 1, row)
+        if all(self.folds[k].order == i for i, k in enumerate(seq, 1)):
+            return                                   # nothing moves
+        for i, k in enumerate(seq, 1):
+            self.folds[k].order = i
         self._sync_steps()
         self.rebuild()
         self._store()
@@ -1830,12 +1843,16 @@ class FoldPreviewDialog(QDialog):
             # ... and how big a stack is folded
             size = sm.folded_size(lay) if stack else ""
             return f"Folded  ·  {size}" if size else "Folded"
-        step = int(math.floor(t + 1e-9)) + 1
+        # the step the picture is in: folding, or just folded (where Back
+        # and On one fold stop) -- not the next, which hasn't started
+        step = max(1, int(math.ceil(t - 1e-9)))
         doing = [f for k, f in enumerate(self.folds) if lay.steps[k] == step]
         what = ", ".join(
             f"{f.label} to the {'front' if f.direction >= 0 else 'back'} "
             f"{f.angle:g}°" for f in doing)
-        return f"Step {step} of {n}:  fold {what}"
+        done = t >= step - 1e-9
+        return (f"Step {step} of {n}:  fold {what}"
+                + ("  ·  done" if done else ""))
 
     def _fold_to(self, t: float):
         """Go to a moment of the folding: the layers of a stack come

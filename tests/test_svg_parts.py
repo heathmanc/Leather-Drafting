@@ -70,6 +70,35 @@ def test_each_piece_is_one_group_its_holes_then_its_outline(tmp_path):
         assert outline.get("stroke") == "#ff0000"
 
 
+@pytest.mark.parametrize("group", ["part", "layer"])
+def test_fold_lines_and_guides_never_go_in_a_laser_file(tmp_path, group):
+    """A fold line drawn on the cut layer went into the SVG and DXF as a red
+    cut line, so the laser cut the piece apart at the fold. A printed
+    pattern still shows where to fold."""
+    doc = Document()
+    piece = _piece(0)
+    doc.add_shape(piece)
+    fold = PathShape(points=[Vec2(0, -20), Vec2(0, 20)], close_path=False,
+                     layer="Cut", fold_dir="back", fold_angle=180.0)
+    guide = PathShape(points=[Vec2(-30, 0), Vec2(30, 0)], close_path=False,
+                      layer="Cut", construction=True)
+    doc.add_shape(fold)
+    doc.add_shape(guide)
+    root = _export(doc, tmp_path, group=group)
+    paths = [el for el in root.iter() if _tag(el) == "path"]
+    assert len(paths) == 1                        # the outline alone
+    assert sum(_tag(el) == "circle" for el in root.iter()) == \
+        holes_for_shape(piece).count
+    dxf = tmp_path / "out.dxf"
+    export.export_dxf(doc, str(dxf))
+    text = dxf.read_text(encoding="utf-8")
+    assert text.count("\nPOLYLINE\n") == 1 and "\nLINE\n" not in text
+    # ... but a printed pattern (which collects with the folds) keeps it
+    outlines, _ = export.collect(doc)
+    assert len(outlines) == 2
+    assert len(export.collect(doc, folds=False)[0]) == 1
+
+
 def test_a_pieces_name_labels_its_group(tmp_path):
     doc = Document()
     doc.add_shape(_piece(name="Front panel"))

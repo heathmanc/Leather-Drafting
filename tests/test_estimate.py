@@ -105,6 +105,18 @@ def test_score_and_engrave_go_to_their_own_buckets():
     assert abs(est.engrave_mm - 40.0) < 1.0
 
 
+def test_a_fold_line_is_not_cut_length():
+    """A fold line on the cut layer is never cut (nor exported): the cut
+    length is the outline's alone."""
+    from leathercad.shapes import PathShape
+    doc = Document()
+    doc.add_shape(Rectangle(width=50, height=50, layer="Cut"))
+    doc.add_shape(PathShape(points=[Vec2(0, -25), Vec2(0, 25)],
+                            close_path=False, layer="Cut", fold_dir="front"))
+    est = estimate_project(doc)
+    assert abs(est.cut_mm - 200.0) < 1.0
+
+
 def test_loose_holes_count_and_expand_footprint():
     doc = Document()
     doc.add_shape(Rectangle(width=40, height=40, layer="Cut"))

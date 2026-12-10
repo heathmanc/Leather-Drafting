@@ -57,11 +57,13 @@ def _wanted(doc, obj, selection, include, part):
 
 
 def collect(doc: Document, kerf: float = 0.0, selection=None, include=None,
-            *, owners: bool = False):
+            *, owners: bool = False, folds: bool = True):
     """Return (outlines, stitch_results) in world coordinates.
 
     ``selection`` -- ids of the objects to export (None = everything);
-    ``include`` -- a set of 'outlines', 'holes', 'text' (None = all three).
+    ``include`` -- a set of 'outlines', 'holes', 'text' (None = all three);
+    ``folds`` -- fold lines too: a printed pattern shows where to fold, but
+    a laser file never has them (a fold line on the cut layer was cut).
 
     outlines: list of (points, color)
     stitch_results: list of (StitchResult, settings, color)
@@ -96,6 +98,8 @@ def collect(doc: Document, kerf: float = 0.0, selection=None, include=None,
     for sh in doc.shapes:
         if getattr(sh, "construction", False):
             continue                      # guides are references, never cut
+        if not folds and getattr(sh, "is_fold_line", False):
+            continue                      # nor is a fold
         lyr = doc.layer(sh.layer)
         if (lyr is None or lyr.visible) and _wanted(doc, sh, selection,
                                                    include, "outlines"):
@@ -159,7 +163,7 @@ def collect(doc: Document, kerf: float = 0.0, selection=None, include=None,
 
 
 def collect_paths(doc: Document, selection=None, include=None, *,
-                  owners: bool = False):
+                  owners: bool = False, folds: bool = True):
     """The visible outlines as TRUE segments in world coordinates -- for an
     export without kerf, so a laser gets real arcs instead of chords:
     ``[(segments, color, closed)]`` where a segment is ``("line", a, b)``,
@@ -172,6 +176,8 @@ def collect_paths(doc: Document, selection=None, include=None, *,
     own: list = []
     for sh in doc.shapes:
         if getattr(sh, "construction", False):
+            continue
+        if not folds and getattr(sh, "is_fold_line", False):
             continue
         lyr = doc.layer(sh.layer)
         if lyr is not None and not lyr.visible:
@@ -458,9 +464,12 @@ def export_svg(doc: Document, path: str, *, margin: float = 6.0,
     if group not in SVG_GROUPINGS:
         raise ValueError(f"group must be one of {SVG_GROUPINGS}, not {group!r}")
     k = _resolve_kerf(doc, kerf)
+    # a laser file: no fold lines (one on the cut layer was cut through)
     outlines, stitches, outline_owners, stitch_owners = collect(
-        doc, kerf=k, selection=selection, include=include, owners=True)
-    exact, exact_owners = ((collect_paths(doc, selection, include, owners=True))
+        doc, kerf=k, selection=selection, include=include, owners=True,
+        folds=False)
+    exact, exact_owners = ((collect_paths(doc, selection, include, owners=True,
+                                          folds=False))
                            if k <= 1e-9 else (None, None))
     minx, miny, maxx, maxy = _bbox_all(outlines, stitches)
     minx -= margin; miny -= margin; maxx += margin; maxy += margin
@@ -643,9 +652,11 @@ def export_dxf(doc: Document, path: str, *, kerf: float | None = None,
     is one POLYLINE whose arcs are bulge vertices (true arcs, one connected
     contour); with it, the compensated polylines."""
     k = _resolve_kerf(doc, kerf)
+    # a laser file: no fold lines (one on the cut layer was cut through)
     outlines, stitches = collect(doc, kerf=k, selection=selection,
-                                 include=include)
-    exact = collect_paths(doc, selection, include) if k <= 1e-9 else None
+                                 include=include, folds=False)
+    exact = (collect_paths(doc, selection, include, folds=False)
+             if k <= 1e-9 else None)
 
     # gather layer names/colors actually used
     used = {}

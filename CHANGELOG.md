@@ -5,6 +5,17 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Fold lines stay out of laser files
+* **An SVG or DXF export no longer has fold lines in it.** A line marked
+  as a fold stays on whatever layer it was drawn on, so a fold line on
+  the cut layer went out as a red cut line, and the laser would cut the
+  piece apart at the fold. Exports now leave fold lines out, as they
+  already left out construction lines. A printed pattern still shows
+  them, so you can see where to fold.
+* The job estimate no longer counts a fold line in the cut length.
+
 ## 0.4.31 — 2026-12-10
 
 ### The step number shows in the 3D builder's table

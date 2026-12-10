@@ -80,7 +80,9 @@ def estimate_project(doc, *, thickness_mm: float = 3.0, tail_mm: float = 150.0,
         return getattr(lyr, "role", CUT) if lyr is not None else CUT
 
     for sh in doc.shapes:
-        if getattr(sh, "construction", False):
+        # guides and fold lines are never cut (nor are they exported)
+        if getattr(sh, "construction", False) or getattr(sh, "is_fold_line",
+                                                         False):
             continue
         pts, _corners, closed = sh.world_polyline()
         if len(pts) < 2:

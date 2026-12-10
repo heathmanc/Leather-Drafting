@@ -552,6 +552,7 @@ class Canvas(QGraphicsView):
         self._live = set()
         self._snap_cache = None   # static snap nodes captured at drag start
         self._snap_lines = None   # ...and the lines it lands on (_guide_lines)
+        self._snap_held = None    # what a dragged piece sits on (snap_move)
         self._vertex_snap = None  # a node drag's targets (see begin_node_snap)
         self._snap_grid = None    # same nodes bucketed for O(1) lookup
         self._snap_cell = 1.0     # grid cell size == snap threshold (mm)
@@ -1677,6 +1678,7 @@ class Canvas(QGraphicsView):
         self._move_src = self._move_src_kind = None
         self._move_src_said = False
         self._snap_lines = None
+        self._snap_held = None
         # Don't fight the node-edit lock: the item being edited stays frozen so a
         # stray press on its body can't drag it out from under its handles.
         if self._edit_owner is not None and item is self._edit_owner:
@@ -1760,6 +1762,11 @@ class Canvas(QGraphicsView):
     # a point of a piece grouped with it) snaps by that point; grabbed
     # anywhere else along it, by the spot it was grabbed at.
     _RIM_GRAB_PX = 10.0
+    # A moved piece snapped onto a point (or a line) stays on it until the
+    # pointer is this much (px) further off than the reach that caught it;
+    # another point takes it only once this much nearer (see snap_move).
+    _SNAP_HOLD_PX = 8.0
+    _SNAP_SWITCH_PX = 4.0
 
     def _grab_source(self, item, offsets, kinds, press, origin):
         """The one point of a dragged item (or move-group) that snaps:
@@ -1896,6 +1903,7 @@ class Canvas(QGraphicsView):
         self._snap_cache = None
         self._snap_grid = None
         self._snap_lines = None
+        self._snap_held = None
         self._move_src = self._move_src_kind = None
         self._show_src_marker(None, None)
         self._hide_snap_marker()
@@ -1937,7 +1945,8 @@ class Canvas(QGraphicsView):
         grid = self._snap_grid
 
         def _best(cand_offsets):
-            bd, bp, bt = thr, None, None
+            # (position, target, how far off it, the offset that lands on it)
+            bd, bp, bt, bo = thr, None, None, None
             for off in cand_offsets:
                 nx, ny = vx + off.x, vy + off.y
                 if grid is not None:
@@ -1951,8 +1960,9 @@ class Canvas(QGraphicsView):
                 for s in near:
                     d = ((nx - s.x) ** 2 + (ny - s.y) ** 2) ** 0.5
                     if d < bd:
-                        bd, bp, bt = d, QPointF(s.x - off.x, s.y - off.y), s
-            return bp, bt
+                        bd, bp, bt, bo = (d, QPointF(s.x - off.x, s.y - off.y),
+                                          s, off)
+            return bp, bt, bd, bo
 
         src = getattr(self, "_move_src", None)
         if src is not None:
@@ -1964,7 +1974,8 @@ class Canvas(QGraphicsView):
         if not offsets:
             return value
 
-        best = best_target = None
+        best = best_target = best_off = None
+        best_d = thr
         # Circles / ellipses lock by their centre first: try centre-only, and
         # only fall back to quadrants if the centre finds no target in range.
         if (src is None and gd is None
@@ -1972,20 +1983,57 @@ class Canvas(QGraphicsView):
             kinds = getattr(item, "_snap_offset_kinds", [])
             centre = [o for o, k in zip(offsets, kinds) if k == "center"]
             if centre:
-                best, best_target = _best(centre)
+                best, best_target, best_d, best_off = _best(centre)
         if best is None:
-            best, best_target = _best(offsets)
+            best, best_target, best_d, best_off = _best(offsets)
+        # What it is snapped to holds it: a point it sits on keeps it until
+        # the pointer is _SNAP_HOLD_PX further off than the reach that
+        # caught it, and another point takes it only once clearly nearer.
+        # Letting go of the mouse nudges the pointer a few pixels -- Qt
+        # passes that on as one last move -- and that nudge used to pull the
+        # piece, or everything selected with it, just off the corner it had
+        # snapped to (or onto a stitch hole beside it).
+        held = self._snap_held
+        zoom = max(self._zoom, 1e-6)
+        hold = self._SNAP_HOLD_PX / zoom
+        if held is not None and held[0] == "point":
+            t, off = held[1], held[2]
+            d_held = math.hypot(vx + off.x - t.x, vy + off.y - t.y)
+            same = (best_target is not None
+                    and abs(best_target.x - t.x) < 1e-9
+                    and abs(best_target.y - t.y) < 1e-9
+                    and abs(best_off.x - off.x) < 1e-9
+                    and abs(best_off.y - off.y) < 1e-9)
+            if d_held <= thr + hold and not same:
+                # (two points closer together than twice the margin can
+                # still be told apart: it shrinks to half their distance)
+                margin = (0.0 if best_target is None else
+                          min(self._SNAP_SWITCH_PX / zoom,
+                              0.5 * math.hypot(best_target.x - t.x,
+                                               best_target.y - t.y)))
+                if best is None or best_d > d_held - margin:
+                    best = QPointF(t.x - off.x, t.y - off.y)
+                    best_target, best_d, best_off = t, d_held, off
         kind = "end"
         if best is None and src is not None:
             # no point in reach: it lands on a construction line (or another
             # line) anywhere along it. Only a line's ends, middle and
             # crossings used to catch a moved piece, so a piece taken to a
-            # guide snapped to nothing.
-            foot = self._foot_on_lines(Vec2(vx + src.x, vy + src.y), thr,
+            # guide snapped to nothing. On a line already, it stays on one
+            # the same _SNAP_HOLD_PX further out.
+            reach = thr + (hold if held is not None and held[0] == "edge"
+                           else 0.0)
+            foot = self._foot_on_lines(Vec2(vx + src.x, vy + src.y), reach,
                                        self._snap_lines)
             if foot is not None:
                 best = QPointF(foot.x - src.x, foot.y - src.y)
                 best_target, kind = foot, "edge"
+        if best is None:
+            self._snap_held = None
+        elif kind == "edge":
+            self._snap_held = ("edge",)
+        else:
+            self._snap_held = ("point", best_target, best_off)
 
         if src is not None and not getattr(self, "_move_src_said", True):
             self._move_src_said = True

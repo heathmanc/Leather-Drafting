@@ -5,6 +5,19 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### A moved piece stays where it snapped
+* **Letting go of the mouse no longer nudges a snapped piece off its
+  point.** Letting go of the button moves the pointer a pixel or two, and
+  that last little move counted: with the pointer near the edge of the
+  snap's reach, the piece came off the corner it had snapped to, or hopped
+  onto a stitch hole beside it. Two shapes picked with Ctrl+click and
+  moved together both jumped. Now a snap holds until the pointer is
+  clearly away from it, and another point takes over only once it is
+  clearly nearer. How close you have to come for a point to catch is the
+  same as before.
+
 ## 0.4.32 — 2026-12-10
 
 ### Fold lines stay out of laser files

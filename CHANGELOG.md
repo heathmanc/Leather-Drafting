@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.29 — 2026-12-10
 
 ### Drawings from LightBurn come in clean
 * **A circle from LightBurn now imports as a real circle, so it can become

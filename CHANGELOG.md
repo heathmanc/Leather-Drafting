@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.33 — 2026-12-10
 
 ### A moved piece stays where it snapped
 * **Letting go of the mouse no longer nudges a snapped piece off its

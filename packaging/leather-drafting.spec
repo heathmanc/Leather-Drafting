@@ -94,7 +94,7 @@ app = BUNDLE(
     bundle_identifier="com.stitchhero.app",
     info_plist={
         "NSHighResolutionCapable": True,
-        "CFBundleShortVersionString": "0.4.32",
+        "CFBundleShortVersionString": "0.4.33",
         "NSHumanReadableCopyright": "MIT license",
     },
 )

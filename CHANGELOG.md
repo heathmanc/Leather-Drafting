@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.32 — 2026-12-10
 
 ### Fold lines stay out of laser files
 * **An SVG or DXF export no longer has fold lines in it.** A line marked

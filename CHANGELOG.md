@@ -5,7 +5,7 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
-## Unreleased
+## 0.4.31 — 2026-12-10
 
 ### The step number shows in the 3D builder's table
 * **The Step box on the *Folds* tab is wide enough to read.** It was only

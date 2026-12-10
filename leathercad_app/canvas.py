@@ -4643,19 +4643,31 @@ class Canvas(QGraphicsView):
 
     def convert_circles_to_holes(self) -> None:
         """Reclassify the selected circle shapes as loose stitch holes (for
-        imported drawings where holes arrive as plain circles)."""
+        imported drawings where holes arrive as plain circles). A closed
+        outline that runs round a circle counts too: a circle an older
+        import (or another program) brought in as a many-sided polygon."""
         from leathercad.holes import LooseHole
-        circles = [it for it in self.selected_items()
-                   if isinstance(it, ShapeItem) and isinstance(it.model, Circle)]
+        from leathercad.importers import round_ring
+        circles = []                       # (item, centre, radius)
+        for it in self.selected_items():
+            if not isinstance(it, ShapeItem):
+                continue
+            m = it.model
+            if isinstance(m, Circle):
+                circles.append((it, m.transform.apply(Vec2(0.0, 0.0)), m.rx))
+                continue
+            pts, _corners, closed = m.world_polyline()
+            fit = round_ring(pts, corners_only=True) if closed else None
+            if fit is not None:
+                circles.append((it, fit[0], fit[1]))
         if not circles:
             self.statusMessage.emit(
                 "Select the circle(s) you want to become stitch holes")
             return
         self._suppress_commit = True
-        for it in circles:
+        for it, c, r in circles:
             m = it.model
-            c = m.transform.apply(Vec2(0.0, 0.0))
-            lh = LooseHole(point=Vec2(c.x, c.y), hole_diameter=2.0 * m.rx,
+            lh = LooseHole(point=Vec2(c.x, c.y), hole_diameter=2.0 * r,
                            group_id=m.group_id)
             self.doc.holes.append(lh)
             self.doc.remove_shape(m)

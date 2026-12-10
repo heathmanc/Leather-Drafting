@@ -175,6 +175,104 @@ def test_dxf_spline_is_flattened(tmp_path):
     assert len(shapes[0].points) > 8            # actually flattened, not a chord
 
 
+def _spline(ctrl, knots, colour, weights=None, degree=3):
+    """A SPLINE entity as LightBurn writes one: clamped, and its closed flag
+    unset even when the curve closes."""
+    weights = weights or [1] * len(ctrl)
+    return (_pair(0, "SPLINE") + _pair(8, "Layer_1") + _pair(62, colour)
+            + _pair(70, 0) + _pair(71, degree) + _pair(72, len(knots))
+            + _pair(73, len(ctrl)) + _pair(74, 0)
+            + "".join(_pair(40, k) for k in knots)
+            + "".join(_pair(41, w) for w in weights)
+            + "".join(_pair(10, x) + _pair(20, y) + _pair(30, 0)
+                      for x, y in ctrl))
+
+
+def _straight_spline(corners, colour):
+    """A closed outline of straight pieces as ONE cubic spline -- LightBurn's
+    way: each piece a Bezier with its handles on the line, joined at triple
+    knots."""
+    ring = list(corners) + [corners[0]]
+    ctrl = [ring[0]]
+    for (ax, ay), (bx, by) in zip(ring, ring[1:]):
+        ctrl += [(ax + (bx - ax) / 3, ay + (by - ay) / 3),
+                 (ax + 2 * (bx - ax) / 3, ay + 2 * (by - ay) / 3), (bx, by)]
+    n = len(corners)
+    knots = [0] * 4 + [k for k in range(1, n) for _ in range(3)] + [n] * 4
+    return _spline(ctrl, knots, colour)
+
+
+# two of LightBurn's stitch holes, exactly as it writes them to a DXF: a
+# circle is a cubic SPLINE of four Bezier arcs -- or six, once edited
+_LB_DXF_HOLE_4 = ([(211.75034, 198.99945), (211.75034, 199.2756),
+                   (211.52646, 199.49945), (211.25034, 199.49945),
+                   (210.97415, 199.49951), (210.75021, 199.27563),
+                   (210.75015, 198.99945), (210.75021, 198.72327),
+                   (210.97415, 198.49939), (211.25034, 198.49945),
+                   (211.52646, 198.49945), (211.75034, 198.7233),
+                   (211.75034, 198.99945)],
+                  [0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4])
+_LB_DXF_HOLE_6 = ([(243.25015, 199.49945), (243.11755, 199.49945),
+                   (242.99042, 199.44675), (242.89667, 199.35297),
+                   (242.80298, 199.25919), (242.75034, 199.13202),
+                   (242.75037, 198.99945), (242.75034, 198.86688),
+                   (242.80298, 198.73972), (242.89667, 198.64594),
+                   (242.99042, 198.55215), (243.11755, 198.49945),
+                   (243.25015, 198.49945), (243.52631, 198.49942),
+                   (243.75024, 198.72327), (243.75027, 198.99945),
+                   (243.75024, 199.27563), (243.52631, 199.49948),
+                   (243.25015, 199.49945)],
+                  [0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5,
+                   6, 6, 6, 6])
+
+
+def _lightburn_dxf(tmp_path):
+    header = (_pair(0, "SECTION") + _pair(2, "HEADER")
+              + _pair(9, "$INSUNITS") + _pair(70, 4) + _pair(0, "ENDSEC"))
+    ents = (_spline(*_LB_DXF_HOLE_4, colour=5)        # ACI 5: blue
+            + _spline(*_LB_DXF_HOLE_6, colour=5)
+            + _straight_spline([(205, 195), (250, 195), (250, 205),
+                                (205, 205)], colour=1))      # red
+    return _dxf(tmp_path, "lightburn.dxf", ents, header=header)
+
+
+def test_dxf_spline_outline_keeps_every_corner(tmp_path):
+    """LightBurn writes a whole outline -- corners, straight edges and all --
+    as one spline. Sampling it evenly cut across its corners (the straight
+    edges leaned) and left circles lumpy 16-gons. Every corner must be a
+    point of the import, with nothing added along the straight edges."""
+    teeth = [(60 - 2 * i, 12 if i % 2 else 10) for i in range(31)]
+    corners = [(0, 0), (60, 0)] + teeth
+    shapes = import_dxf(_dxf(tmp_path, "teeth.dxf",
+                             _straight_spline(corners, colour=1)))
+    assert len(shapes) == 1 and shapes[0].close_path
+    got = [shapes[0].transform.apply(p) for p in shapes[0].points]
+    assert len(got) == len(corners)
+    for x, y in corners:
+        assert min((g - Vec2(x, y)).length() for g in got) < 1e-6
+
+
+def test_dxf_spline_circles_are_circles(tmp_path):
+    shapes = import_dxf(_lightburn_dxf(tmp_path),
+                        color_layers={"#0066ff": "Stitch", "#ff0000": "Cut"})
+    holes = [s for s in shapes if isinstance(s, Circle)]
+    assert len(holes) == 2 and len(shapes) == 3
+    assert all(h.layer == "Stitch" and abs(h.rx - 0.5) < 1e-3 for h in holes)
+    a, b = sorted(holes, key=lambda h: h.transform.x)
+    assert abs((b.transform.x - a.transform.x) - 32.0) < 1e-3
+    outline = [s for s in shapes if not isinstance(s, Circle)][0]
+    assert outline.layer == "Cut" and len(outline.points) == 4
+    # a true NURBS circle (rational, as Rhino writes one) is one too
+    w = math.sqrt(0.5)
+    ring = [(10, 0), (10, 10), (0, 10), (-10, 10), (-10, 0), (-10, -10),
+            (0, -10), (10, -10), (10, 0)]
+    nurbs = _spline(ring, [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4], colour=7,
+                    weights=[1, w, 1, w, 1, w, 1, w, 1], degree=2)
+    shapes = import_dxf(_dxf(tmp_path, "nurbs.dxf", nurbs))
+    assert len(shapes) == 1 and isinstance(shapes[0], Circle)
+    assert abs(shapes[0].rx - 10.0) < 1e-6
+
+
 def test_dxf_ellipse_uses_ratio_and_rotation(tmp_path):
     """ELLIPSE: centre + major-axis vector + minor/major ratio."""
     ent = (_pair(0, "ELLIPSE") + _pair(10, 100) + _pair(20, 0) + _pair(30, 0)
@@ -324,6 +422,103 @@ def test_circle_elements_import_as_real_circles(tmp_path):
     assert abs(circ.rx - 6.0) < 1e-6
 
 
+# Two stitch holes exactly as LightBurn exports them (from a real file): a
+# circle is a <path> of Bezier arcs -- four, or six once it has been edited --
+# mirrored by its transform, on its blue C01 layer; the outline is red C02.
+_LB_HEAD = ("<svg xmlns='http://www.w3.org/2000/svg' width='371.498mm' "
+            "height='260.000mm' viewBox='-505.498810 173.000031 371.497772 "
+            "259.999969'>")
+_LB_STYLE = ("stroke-width:0.050000mm;stroke-linecap:round;"
+             "stroke-linejoin:round;fill:none")
+_LB_HOLE_4 = ("M413.998596,264.000031C413.998596,263.723877,414.222473,"
+              "263.500031,414.498596,263.500031C414.77478,263.500031,414.998657,"
+              "263.723877,414.998688,264.000031C414.998657,264.276184,414.77478,"
+              "264.500031,414.498596,264.500031C414.222473,264.500031,413.998596,"
+              "264.276184,413.998596,264.000031z")
+_LB_HOLE_6 = ("M417.99881,264.000031C417.998779,263.723938,418.222534,263.500092,"
+              "418.498596,263.500031C418.631226,263.500031,418.758362,263.552704,"
+              "418.852142,263.646484C418.945923,263.740234,418.998596,263.867432,"
+              "418.998566,264.000031C418.998596,264.132629,418.945923,264.259827,"
+              "418.852142,264.353577C418.758362,264.447357,418.631226,264.500031,"
+              "418.498596,264.500031C418.222534,264.499969,417.998779,264.276123,"
+              "417.99881,264.000031z")
+
+
+def _lightburn_svg(tmp_path):
+    def path(colour, d):
+        return (f"<path transform='matrix(-1,0,0,1,0,0)' "
+                f"style='stroke:{colour};{_LB_STYLE}' d='{d}'/>")
+    p = tmp_path / "lightburn.svg"
+    p.write_text(_LB_HEAD
+                 + path("#0000ff", _LB_HOLE_4) + path("#0000ff", _LB_HOLE_6)
+                 + path("#ff0000", "M405,255L425,255L425,275L405,275z")
+                 + "</svg>")
+    return p
+
+
+def _bezier_circle(cx, cy, r):
+    """A circle as four cubic quarter-arcs, the way most programs draw one."""
+    k = 0.5522847498 * r
+    return (f"M{cx + r},{cy} C{cx + r},{cy + k} {cx + k},{cy + r} {cx},{cy + r} "
+            f"C{cx - k},{cy + r} {cx - r},{cy + k} {cx - r},{cy} "
+            f"C{cx - r},{cy - k} {cx - k},{cy - r} {cx},{cy - r} "
+            f"C{cx + k},{cy - r} {cx + r},{cy - k} {cx + r},{cy} Z")
+
+
+def test_lightburn_circles_import_as_real_circles(tmp_path):
+    """LightBurn writes no <circle>: each hole is a closed path of Bezier
+    arcs. They must come in as real circles -- they arrived as 16-sided
+    polygons, which "Circles -> stitch holes" couldn't take."""
+    shapes = import_svg(str(_lightburn_svg(tmp_path)),
+                        color_layers={"#0000ff": "Stitch", "#ff0000": "Cut"})
+    holes = [s for s in shapes if isinstance(s, Circle)]
+    assert len(holes) == 2 and len(shapes) == 3
+    assert all(h.layer == "Stitch" for h in holes)
+    assert all(abs(h.rx - 0.5) < 1e-3 and h.rx == h.ry for h in holes)
+    # 4 mm apart, level, and mirrored into place like the outline
+    (a, b) = sorted(holes, key=lambda h: h.transform.x)
+    assert abs((b.transform.x - a.transform.x) - 4.0) < 1e-3
+    assert abs(b.transform.y - a.transform.y) < 1e-3
+    outline = [s for s in shapes if isinstance(s, Polygon)][0]
+    x0, y0, x1, y1 = outline.bounds()
+    # mirrored, the outline runs -425..-405 and the 418.5 hole is the left
+    # one, 6.5 in (unmirrored it would be 9.5); 275 - 264 = 11 up from y0
+    assert abs((a.transform.x - x0) - 6.5014) < 1e-3
+    assert abs((a.transform.y - y0) - 11.0) < 1e-3
+
+
+def test_drawn_circles_and_what_is_not_one(tmp_path):
+    svg = ("<svg xmlns='http://www.w3.org/2000/svg' width='200mm' "
+           "viewBox='0 0 200 200'>"
+           # a circle in arcs (Inkscape's way) -> a circle
+           "<path d='M 30 20 A 10 10 0 0 1 10 20 A 10 10 0 0 1 30 20 Z'/>"
+           # a rotated <circle> is still a circle
+           "<g transform='rotate(30)'><circle cx='60' cy='20' r='5'/></g>"
+           # these are not circles and stay polygons:
+           # an octagon -- its corners on a circle, its edges straight
+           "<path d='M 110 20 L 107.07 27.07 L 100 30 L 92.93 27.07 L 90 20 "
+           "L 92.93 12.93 L 100 10 L 107.07 12.93 Z'/>"
+           # a circle squashed 1 % by its transform: an ellipse
+           f"<path transform='scale(1,0.99)' d='{_bezier_circle(140, 20, 10)}'/>"
+           # a rounded square: curved corners, straight sides
+           "<path d='M 170 10 L 180 10 C 185 10 190 15 190 20 L 190 30 "
+           "C 190 35 185 40 180 40 L 170 40 C 165 40 160 35 160 30 L 160 20 "
+           "C 160 15 165 10 170 10 Z'/>"
+           # a circle traced twice round
+           f"<path d='{_bezier_circle(20, 80, 10)[:-1]}"
+           f"{_bezier_circle(20, 80, 10)[_bezier_circle(20, 80, 10).index('C'):]}'/>"
+           # three quarters of a circle, left open
+           "<path d='M 70 80 A 10 10 0 1 1 60 70'/>"
+           "</svg>")
+    p = tmp_path / "round.svg"
+    p.write_text(svg)
+    shapes = import_svg(str(p))
+    circles = [s for s in shapes if isinstance(s, Circle)]
+    assert sorted(round(c.rx, 4) for c in circles) == [5.0, 10.0]
+    assert sum(isinstance(s, Polygon) for s in shapes) == 4
+    assert sum(isinstance(s, PathShape) for s in shapes) == 1
+
+
 def test_svg_stroke_colors_map_to_layers(tmp_path):
     svg = """<svg xmlns='http://www.w3.org/2000/svg' width='100mm' viewBox='0 0 100 100'>
       <rect x='0' y='0' width='40' height='20' stroke='#ff0000'/>
@@ -407,3 +602,57 @@ def test_convert_circles_to_holes_command():
     h = win.doc.holes[0]
     assert (round(h.point.x, 3), round(h.point.y, 3)) == (5.0, 5.0)
     assert abs(h.hole_diameter - 1.2) < 1e-6
+
+
+@pytest.mark.parametrize("fmt", ["svg", "dxf"])
+def test_lightburn_holes_import_as_stitch_holes(tmp_path, fmt):
+    """Blue is LightBurn's C01 and our Stitch layer: the circles LightBurn
+    drew there come in as real stitch holes, as our own SVG's do -- from its
+    SVG or its DXF alike."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from leathercad_app.mainwindow import MainWindow
+    QApplication.instance() or QApplication([])
+
+    src = _lightburn_svg(tmp_path) if fmt == "svg" else _lightburn_dxf(tmp_path)
+    win = MainWindow(Document())
+    assert win.import_path(str(src)) == 3
+    assert len(win.doc.shapes) == 1                 # the red outline
+    assert len(win.doc.holes) == 2
+    assert all(abs(h.hole_diameter - 1.0) < 1e-3 for h in win.doc.holes)
+
+
+def test_convert_circles_to_holes_takes_round_polygons():
+    """A hole an older import brought in as a 16-sided polygon converts as a
+    circle does; an octagon, a tiny hexagon and a rectangle stay shapes."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from leathercad_app.mainwindow import MainWindow
+    from leathercad_app.items import ShapeItem
+    QApplication.instance() or QApplication([])
+
+    def ngon(n, r, x, y):
+        pts = [Vec2(r * math.cos(2 * math.pi * i / n),
+                    r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+        return Polygon(points=pts, close_path=True, layer="Stitch",
+                       transform=Transform(x=x, y=y))
+
+    doc = Document()
+    doc.add_shape(ngon(16, 0.5, 5, 5))     # a 1 mm hole, as imported before
+    doc.add_shape(ngon(8, 10, 40, 40))     # its edges cut 0.76 mm inside
+    doc.add_shape(ngon(6, 0.5, 20, 5))     # fewer than 8 corners
+    doc.add_shape(Rectangle(width=30, height=20, transform=Transform(x=0, y=0),
+                            layer="Cut"))
+    win = MainWindow(doc)
+    c = win.canvas
+    c.rebuild()
+    for it in c.scene_obj.items():
+        if isinstance(it, ShapeItem):
+            it.setSelected(True)
+    c.convert_circles_to_holes()
+    assert len(win.doc.holes) == 1 and len(win.doc.shapes) == 3
+    h = win.doc.holes[0]
+    assert (round(h.point.x, 3), round(h.point.y, 3)) == (5.0, 5.0)
+    assert abs(h.hole_diameter - 1.0) < 1e-3

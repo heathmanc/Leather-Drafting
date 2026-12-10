@@ -5,6 +5,28 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### Drawings from LightBurn come in clean
+* **A circle from LightBurn now imports as a real circle, so it can become
+  a stitch hole.** LightBurn saves every circle as curves (a path in an
+  SVG, a spline in a DXF), not as a circle, and Stitch Hero brought each
+  one in as a many-sided shape that *Edit → Circles → stitch holes*
+  wouldn't take. A closed curve that runs round a true circle now comes in
+  as a circle, whichever program drew it.
+* **Holes on LightBurn's blue layer arrive as stitch holes straight away**,
+  from its SVG or its DXF, as the holes in Stitch Hero's own SVGs always
+  have.
+* **A DXF from LightBurn keeps its shape.** LightBurn writes a whole
+  outline, corners, straight edges and curves, as one spline, and Stitch
+  Hero cut across most of its corners: straight edges leaned and curves
+  came in as coarse polygons. Every corner now stays where it is, straight
+  edges stay straight, and curves are as smooth as from an SVG.
+* ***Circles → stitch holes* also takes a hole that came in as a
+  many-sided shape**, from an earlier import or from a DXF whose holes are
+  already flattened, so a pattern imported before this doesn't need
+  importing again.
+
 ## 0.4.28 — 2026-12-08
 
 ### The grid lines up with the rulers

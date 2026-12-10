@@ -2922,15 +2922,23 @@ def test_attaching_holes_keeps_the_pieces_stitching(qapp):
                                  stitch=StitchSettings(pitch_mm=4.0, inset=3.0,
                                                        hole_diameter=1.2)))
     n0 = holes_for_shape(item.model).count
-    win.doc.holes.append(LooseHole(point=Vec2(0, 0), hole_diameter=3.0))
+    # one of its size and one of another style join its holes, taking its
+    # style; one of another size (a snap hole) stays loose, unresized
+    win.doc.holes.append(LooseHole(point=Vec2(0, 0), hole_diameter=1.2))
+    win.doc.holes.append(LooseHole(point=Vec2(5, 0), hole_style="slit"))
+    win.doc.holes.append(LooseHole(point=Vec2(-5, 0), hole_diameter=3.0))
     c.rebuild()
+    msgs = []
+    c.statusMessage.connect(msgs.append)
     for i in c.scene_obj.items():
         if c._item_model(i) is not None:
             i.setSelected(True)
     c.group_selected()
     sh = win.doc.shapes[0]
-    assert holes_for_shape(sh).count == n0 + 1
-    assert sh.stitch.hole_diameter == 1.2
+    assert holes_for_shape(sh).count == n0 + 2
+    assert sh.stitch.hole_diameter == 1.2 and sh.stitch.hole_style == "round"
+    assert [h.hole_diameter for h in win.doc.holes] == [3.0]
+    assert "take this piece's round style" in msgs[-1]   # said, not silent
 
     # mirrored slits: explode, then attach back -- slants unchanged
     win2 = MainWindow(Document())

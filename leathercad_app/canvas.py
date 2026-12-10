@@ -4682,6 +4682,51 @@ class Canvas(QGraphicsView):
         self.selectionChangedSig.emit()
         self._emit_commit()
 
+    def move_holes_to_layer(self, items, layer: str) -> None:
+        """Put the loose holes ``items`` (HoleItems) on ``layer``. On another
+        stitch layer they stay holes. On any other layer a hole is no stitch
+        hole any more, so it becomes the shape it cuts -- a round hole a
+        circle of its diameter (see ``hole_as_shape``), where it was: a snap
+        hole that came in with the stitch holes goes on the cut layer this
+        way. One undo step; the new shapes end up selected."""
+        from leathercad.holes import hole_as_shape
+        holes = [it for it in items if isinstance(it, HoleItem) and _alive(it)]
+        if not holes or self.doc.layer(layer) is None:
+            return
+        n = len(holes)
+        s = "s" if n != 1 else ""
+        if self._layer_role(layer) == "stitch":
+            for it in holes:
+                it.hole.layer = layer
+                it.update()
+            self.apply_layer_visibility()
+            self.documentChangedSig.emit()
+            self._emit_commit()
+            self.statusMessage.emit(f"{n} hole{s} moved to {layer}")
+            return
+        made = []
+        prev = self._suppress_commit
+        self._suppress_commit = True
+        try:
+            for it in holes:
+                sh = hole_as_shape(it.hole, layer)
+                self.doc.remove_hole(it.hole)
+                self._remove_item(it)
+                made.append(self._add_item(ShapeItem(self.doc.add_shape(sh),
+                                                     self)))
+        finally:
+            self._suppress_commit = prev
+        self.apply_layer_visibility()
+        self.scene_obj.clearSelection()
+        self._set_selected_many(made)
+        self.documentChangedSig.emit()
+        self.selectionChangedSig.emit()
+        self._emit_commit()
+        self.statusMessage.emit(
+            f"{n} hole{s} moved to {layer} — "
+            + ("it is a shape there now, not a stitch hole" if n == 1 else
+               "they are shapes there now, not stitch holes"))
+
     # -- node add / delete (in node-edit mode) ---------------------------
     @staticmethod
     def _nearest_segment(pts, closed, target: Vec2):
@@ -8381,7 +8426,9 @@ class Canvas(QGraphicsView):
         Only OPEN, CUT-layer segments are joined. Score / engrave / stitch
         pieces and already-closed shapes (circles, finished outlines) are left
         untouched, so selecting the whole document welds only the loose cut
-        edges -- never a fold line, and never a standalone relief hole.
+        edges -- never a guide or a fold line, and never a standalone relief
+        hole. Each welded path keeps the name and group of the piece that
+        makes up most of it.
 
         Loose holes in the selection then go back to the piece they lie
         inside (see ``_hole_homes``): break a stitched part apart, select it
@@ -8401,24 +8448,43 @@ class Canvas(QGraphicsView):
                 self.statusMessage.emit("Select 2+ open cut segments to join")
             return
         layer = shapes[0].model.layer
-        # collect every edge as a world-space segment (a, b, kind, mid)
+        # collect every edge as a world-space segment (a, b, kind, mid), and
+        # which piece it is an edge of (by its two ends, either way round)
         segs = []
+        owner = {}
+
+        def ends(seg):
+            a, b = seg[0], seg[1]
+            return tuple(sorted(((round(a.x, 6), round(a.y, 6)),
+                                 (round(b.x, 6), round(b.y, 6)))))
+
         for it in shapes:
             for kind, wpts in self._segments_world(it.model):
                 if kind == "arc":
-                    segs.append((wpts[0], wpts[2], "arc", wpts[1]))
+                    seg = (wpts[0], wpts[2], "arc", wpts[1])
                 elif kind == "bezier":
-                    segs.append((wpts[0], wpts[3], "bezier",
-                                 (wpts[1], wpts[2])))
+                    seg = (wpts[0], wpts[3], "bezier", (wpts[1], wpts[2]))
                 else:
-                    segs.append((wpts[0], wpts[1], "line", None))
-        made = []
+                    seg = (wpts[0], wpts[1], "line", None)
+                segs.append(seg)
+                owner.setdefault(ends(seg), it.model)
+        made, pieces = [], []
         remaining = segs
         welded = False
         while remaining:
             chain, remaining = _chain_segments(remaining, tol)
             welded = welded or len(chain) > 1
             made.append(_path_from_chain(chain, tol, layer))
+            # the pieces of the path, the one that makes up most of it first
+            share = {}
+            for seg in chain:
+                src = owner.get(ends(seg))
+                if src is not None:
+                    share[id(src)] = (share.get(id(src), (0.0, src))[0]
+                                      + (seg[1] - seg[0]).length(), src)
+            pieces.append([src for _l, src in sorted(
+                share.values(), key=lambda v: -v[0])]
+                or [shapes[0].model])
         if not welded and len(made) == len(shapes):
             # no two ends met: nothing changes (rebuilding the same pieces
             # under new ids pushed an undo step that undid nothing)
@@ -8429,13 +8495,13 @@ class Canvas(QGraphicsView):
             else:
                 self.statusMessage.emit(nothing)
             return
-        # the welded path is still what its pieces were: a guide, a fold, a
-        # group member -- and stitched if they were (Join dropped stitching)
-        first = shapes[0].model
-        stitched = next((it.model for it in shapes
-                         if it.model.stitch is not None), first)
-        for m in made:
-            copy_shape_attrs(first, m)
+        # each welded path is still what most of it was -- its name, its
+        # group -- and stitched if its pieces were (Join dropped stitching).
+        # (Every path took the first piece's, so one guide or fold line in
+        # the selection made the whole outline one.)
+        for m, its in zip(made, pieces):
+            copy_shape_attrs(its[0], m)
+            stitched = next((s for s in its if s.stitch is not None), its[0])
             m.stitch = copy.deepcopy(stitched.stitch)
         self._leather_home([it.model for it in shapes], made, tol)
         self._distribute_holes([it.model for it in shapes], made)
@@ -8513,22 +8579,28 @@ class Canvas(QGraphicsView):
         first half made (``joined`` its message, or why nothing was welded);
         sends the signals and the one undo step for both halves."""
         homes, loose = self._hole_homes(holes, parts)
+        odd = self._keep_one_size(homes)
         notes = self._attach_homes(homes)
-        none_inside = "none of the selected holes is inside a selected piece"
+        none_inside = ("none of the selected holes is inside a selected piece"
+                       if not odd else
+                       "nothing attached: " + self._odd_text(odd)[0].lower()
+                       + self._odd_text(odd)[1:])
         if not homes and not welded:
+            self.scene_obj.clearSelection()
+            self._set_selected_many(odd)
             self.statusMessage.emit(
                 (joined + " · " if joined else "")
                 + none_inside[0].upper() + none_inside[1:]
-                + " — nothing attached")
+                + ("" if odd else " — nothing attached"))
             return
         self.scene_obj.clearSelection()
         keep = list(welded) + [it for it in homes if it not in welded]
-        self._set_selected_many(keep + loose)
+        self._set_selected_many(keep + loose + odd)
         self.documentChangedSig.emit()
         self.selectionChangedSig.emit()
         self._emit_commit()
         bits = [joined] if welded else []
-        bits.append(self._attached_text(homes, loose, notes) if homes
+        bits.append(self._attached_text(homes, loose, notes, odd) if homes
                     else none_inside)
         if joined and not welded:
             bits.append(joined)               # why no segments were welded
@@ -8542,9 +8614,15 @@ class Canvas(QGraphicsView):
 
     def _is_open_cut(self, m) -> bool:
         """True for an OPEN cut-layer segment -- the only thing join welds.
-        Excludes score/engrave/stitch layers and already-closed shapes
-        (circles, ellipses, rectangles, closed polygons / paths)."""
+        Excludes score/engrave/stitch layers, already-closed shapes
+        (circles, ellipses, rectangles, closed polygons / paths), and guides
+        and fold lines: they are no edge of a piece. A group pulled them into
+        the selection with the outline, and the welded outline came out a
+        guide (or a fold line) like them."""
         if self._layer_role(m.layer) != "cut":
+            return False
+        if getattr(m, "construction", False) or getattr(m, "is_fold_line",
+                                                       False):
             return False
         if isinstance(m, (Circle, Ellipse, Rectangle)):
             return False
@@ -8629,13 +8707,21 @@ class Canvas(QGraphicsView):
                     "None of the selected holes is inside a selected piece — "
                     "nothing attached")
                 return
+        odd = self._keep_one_size(homes)
+        if not homes:
+            self.scene_obj.clearSelection()
+            self._set_selected_many(odd)
+            self.statusMessage.emit(
+                "Nothing attached: " + self._odd_text(odd)[0].lower()
+                + self._odd_text(odd)[1:])
+            return
         notes = self._attach_homes(homes)
         self.scene_obj.clearSelection()
-        self._set_selected_many(list(homes) + loose)
+        self._set_selected_many(list(homes) + loose + odd)
         self.documentChangedSig.emit()
         self.selectionChangedSig.emit()
         self._emit_commit()
-        self.statusMessage.emit(self._attached_text(homes, loose, notes))
+        self.statusMessage.emit(self._attached_text(homes, loose, notes, odd))
 
     def _hole_homes(self, holes, shapes):
         """Where each loose hole belongs: ``({piece item: [hole items]},
@@ -8749,14 +8835,70 @@ class Canvas(QGraphicsView):
             m = measured_pitch([h.hole for h in holes])
             if m is not None:
                 sh.stitch.pitch_mm = nearest_pitch(m)
-        elif h0.hole_style != sh.stitch.hole_style:
+        elif any(h.hole.hole_style != sh.stitch.hole_style for h in holes):
             note = (f"the holes take this piece's {sh.stitch.hole_style} "
                     "style")
         shape_item.sync_from_model()
         return note
 
+    #: mm: holes this close in size are the same size (an imported hole's
+    #: fitted diameter is a hair off; real sizes are 0.1 mm or more apart)
+    _SAME_SIZE = 0.05
+
     @staticmethod
-    def _attached_text(homes, loose, notes) -> str:
+    def _hole_size(style: str, h) -> float:
+        """A hole's size: a round one's diameter, a slit's or diamond's
+        length (``h`` a LooseHole or a piece's StitchSettings)."""
+        return h.hole_diameter if style == "round" else h.slit_length
+
+    def _keep_one_size(self, homes) -> list:
+        """Take out of ``homes`` ({piece item: [hole items]}) the holes of
+        another size than the piece's holes will have, and return them. A
+        piece draws all its holes alike, so attaching them quietly resized
+        them -- a 3 mm snap hole among 1 mm stitch holes came out 1 mm, or
+        all of them 3 mm when it happened to be first. The size is the
+        piece's own when it has holes, else the one most of the holes share.
+        Each piece's list is left with a hole of that size first."""
+        from collections import Counter
+        odd = []
+        for it, hs in list(homes.items()):
+            sh = it.model
+            st = sh.stitch
+            if st is not None and (sh.baked_holes or st.enabled):
+                ref = (st.hole_style, self._hole_size(st.hole_style, st))
+            else:
+                n = Counter((h.hole.hole_style,
+                             round(self._hole_size(h.hole.hole_style, h.hole),
+                                   2)) for h in hs)
+                ref = min(n, key=lambda k: (-n[k], k[1]))
+            same, other_style = [], []
+            for h in hs:
+                hl = h.hole
+                if hl.hole_style != ref[0]:
+                    other_style.append(h)    # takes the piece's style (noted)
+                elif abs(self._hole_size(ref[0], hl) - ref[1]) > self._SAME_SIZE:
+                    odd.append(h)
+                else:
+                    same.append(h)
+            if same or other_style:
+                homes[it] = same + other_style
+            else:
+                del homes[it]
+        return odd
+
+    @staticmethod
+    def _odd_text(odd) -> str:
+        n = len(odd)
+        sizes = sorted({round(Canvas._hole_size(h.hole.hole_style, h.hole), 2)
+                        for h in odd})
+        return (f"{n} hole{'s' if n != 1 else ''} of another size ("
+                + ", ".join(U.fmt(v) for v in sizes)
+                + ") stayed loose (still selected), as a piece's holes are "
+                "all one size — for a hole to cut rather than stitch, pick a "
+                "cut layer under Layer in Properties")
+
+    @staticmethod
+    def _attached_text(homes, loose, notes, odd=()) -> str:
         n = sum(len(hs) for hs in homes.values())
         k = len(homes)
         msg = (f"Attached {n} hole{'s' if n != 1 else ''} to "
@@ -8764,6 +8906,8 @@ class Canvas(QGraphicsView):
         if loose:
             msg += (f" — {len(loose)} not inside any selected piece stayed "
                     "loose (still selected)")
+        if odd:
+            msg += " — " + Canvas._odd_text(odd)
         if notes:
             msg += " — " + "; ".join(notes)
         return msg

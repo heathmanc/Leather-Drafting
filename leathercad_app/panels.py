@@ -507,7 +507,14 @@ class PropertiesPanel(QWidget):
         self.g_text.setVisible(is_text)
         # text and dimensions have no stitch properties
         self.g_stitch.setVisible(not is_text and not isinstance(it, DimensionItem))
-        self.g_appear.setVisible(is_shape)
+        # a hole has a layer (pick a cut layer and it becomes the circle it
+        # cuts) but none of a shape's name, opacity, keep-out or thickness
+        self.g_appear.setVisible(is_shape or is_hole)
+        for w in (self.piece_name, self.opacity):
+            self._appear_form.setRowVisible(w, is_shape)
+        if is_hole:
+            self._appear_form.setRowVisible(self.keepout, False)
+            self._appear_form.setRowVisible(self.thickness, False)
         self.g_transform.setVisible(is_shape)
         # Auto-spaced shapes AND drawn seams expose the pitch / fit controls.
         self._set_path_rows_visible((is_shape and not is_baked) or is_stitchline)
@@ -522,6 +529,9 @@ class PropertiesPanel(QWidget):
 
         if is_hole:
             self.g_stitch.setTitle("Hole")
+            idx = self.layer_combo.findData(it.hole.layer)
+            if idx >= 0:
+                self.layer_combo.setCurrentIndex(idx)
             self._load_hole_style(it.hole)
             self._loading = False
             self._update_readout()
@@ -1082,6 +1092,16 @@ class PropertiesPanel(QWidget):
             self._update_readout()
             return
         if isinstance(it, HoleItem):
+            if self.layer_combo in self._dirty:
+                self._dirty.discard(self.layer_combo)
+                lyr = self.layer_combo.currentData()
+                if lyr and lyr != it.hole.layer:
+                    # every selected hole, as one step: off a stitch layer
+                    # each becomes the shape it cuts, and those get selected
+                    self.canvas.move_holes_to_layer(
+                        [it] + [o for o in self._multi
+                                if isinstance(o, HoleItem)], lyr)
+                    return
             self._write_hole_style(it.hole)
             self._sync_hole_vis()
             self.canvas.refresh_item(it)

@@ -127,3 +127,41 @@ def test_join_leaves_closed_cut_shapes_alone(qapp):
     assert circ in win.doc.shapes                        # circle untouched
     assert circ.kind == "circle"                         # not converted
     assert sum(1 for s in win.doc.shapes if s.kind == "circle") == 1
+
+
+@pytest.mark.parametrize("guide_first", [True, False])
+def test_join_leaves_guides_and_fold_lines_alone(qapp, guide_first):
+    """A group pulled a guide and a fold line into the selection with the
+    outline. Join welded them too, and every path it made took the first
+    piece's properties: the welded outline came out a guide -- or, the
+    other way round, the guide and fold line came out plain cut lines.
+    Only outline pieces weld, and a welded path is what most of it was."""
+    from leathercad_app.mainwindow import MainWindow
+    doc = Document()
+    guide = _line((20, -10), (20, -5))
+    guide.construction = True
+    fold = _line((0, 20), (60, 20))
+    fold.fold_dir = "back"
+    body = PathShape(points=[Vec2(0, 40), Vec2(0, 0), Vec2(60, 0),
+                             Vec2(60, 40)], close_path=False, layer="Cut",
+                     name="Body")
+    top = _line((60, 40), (0, 40))            # the part added, not grouped
+    for s in (guide, fold, body):
+        s.group_id = "g1"
+    for s in ([guide, fold, body, top] if guide_first
+              else [top, body, fold, guide]):
+        doc.add_shape(s)
+    win = MainWindow(doc)
+    c = win.canvas
+    c.rebuild()
+    win._select_all()
+    c.join_selected()
+    shapes = win.doc.shapes
+    assert guide in shapes and guide.construction        # untouched
+    assert fold in shapes and fold.fold_dir == "back"
+    outline = [s for s in shapes if s is not guide and s is not fold]
+    assert len(outline) == 1
+    o = outline[0]
+    assert getattr(o, "close_path", False) or getattr(o, "closed", False)
+    assert not o.construction and not o.is_fold_line
+    assert (o.group_id, o.name) == ("g1", "Body")        # what most of it was

@@ -51,7 +51,7 @@ def _next_id() -> str:
 class LooseHole:
     point: Vec2                      # world coordinates (mm)
     tangent: Vec2 = field(default_factory=lambda: Vec2(1.0, 0.0))
-    hole_style: str = "round"        # "round" or "slit"
+    hole_style: str = "round"        # "round", "slit" or "diamond"
     hole_diameter: float = 1.0
     slit_length: float = 1.6
     slit_angle: float = 30.0
@@ -60,3 +60,29 @@ class LooseHole:
     # Move-group membership: items sharing a group_id are selected and moved
     # together. None -> not grouped.
     group_id: str | None = None
+
+
+def hole_as_shape(hole: LooseHole, layer: str):
+    """The shape a loose hole cuts, as a shape on ``layer``: a round hole a
+    circle of its diameter, a slit its line, a diamond its outline -- where
+    the hole is, and in its move-group. For a hole that goes on a layer that
+    isn't for stitching (a snap or rivet hole that came in with the stitch
+    holes belongs on the cut layer), where it is no stitch hole any more."""
+    import math
+    from .irons import DIAMOND_WIDTH_RATIO
+    from .shapes import Circle, PathShape, Polygon, Transform
+    t = Transform(x=hole.point.x, y=hole.point.y)
+    if hole.hole_style == "diamond":
+        pts = diamond_points(Vec2(0.0, 0.0), hole.tangent, hole.slit_length,
+                             hole.slit_angle, DIAMOND_WIDTH_RATIO)
+        sh = Polygon(points=pts, close_path=True, transform=t, layer=layer)
+    elif hole.hole_style == "slit":
+        d = (hole.tangent.rotate(math.radians(hole.slit_angle)).normalized()
+             * (hole.slit_length / 2.0))
+        sh = PathShape(points=[Vec2(-d.x, -d.y), d], close_path=False,
+                       transform=t, layer=layer)
+    else:
+        r = hole.hole_diameter / 2.0
+        sh = Circle(rx=r, ry=r, transform=t, layer=layer)
+    sh.group_id = hole.group_id
+    return sh

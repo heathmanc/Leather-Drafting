@@ -5,6 +5,47 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### A stitch hole can go on another layer
+* **Select a stitch hole and pick a layer under *Layer* in Properties.** A
+  snap or rivet hole that came in with the stitch holes (LightBurn keeps
+  them on one layer) couldn't be taken off the stitch layer. Put on the cut
+  layer, or any layer that isn't for stitching, a hole becomes the shape it
+  cuts: a round hole a circle of its size, where it was. On another stitch
+  layer it stays a hole. Several selected holes move together, as one undo
+  step.
+* **Attaching holes to a piece never resizes one.** A piece's holes are all
+  one size, so a 3 mm hole attached (or joined) with 1 mm stitch holes was
+  quietly made 1 mm, or every hole made 3 mm if it happened to be picked
+  first. A hole of another size now stays loose and selected, and the
+  status bar says why; the size is the piece's own, or the one most of the
+  holes share. A hole of another style still takes the piece's style, and
+  that is now said whichever hole it is.
+
+### Join welds only the outline
+* **Join never touches a fold line or a construction line.** Selecting an
+  outline in a group selects the whole group, so Join took the group's
+  fold lines and construction lines in with it. Every path it made then
+  copied the properties of whichever piece came first: the joined outline
+  could come out a construction line, or the fold lines could turn into
+  plain cut lines and lose their fold. Fold lines and construction lines
+  now stay exactly as they were, and a joined outline keeps the name and
+  group of the piece that makes up most of it.
+
+### The 3D builder folds one fold at a time
+* **Every fold finishes before the next one starts.** Two folds given the
+  same step folded at once, so one seemed to start before the other had
+  finished, and typing a step that another fold already had gave them
+  that step together without saying so. Each fold now has a step of its
+  own, and typing a step moves the fold there while the others make room.
+  Folds that shared a step in a saved pattern fold one after the other,
+  in the order they're listed.
+* **Each fold shows its step on the model**, on a tag beside its letter,
+  filled in while that fold is folding. The line above the model is
+  larger and bold, and after *On one fold* it names the step just made,
+  not the next one.
+
 ## 0.4.29 — 2026-12-10
 
 ### Drawings from LightBurn come in clean

@@ -727,6 +727,19 @@ def test_earlier_later_flip_and_untick(qapp):
         dlg.close()
 
 
+def test_the_step_box_has_room_for_its_number(qapp):
+    """The Step column was only as wide as the word Step: the box's arrows
+    covered its number."""
+    dlg = _dialog(_trifold())
+    try:
+        box = dlg.table.cellWidget(0, 1)
+        room = box.fontMetrics().horizontalAdvance("00")
+        assert box.width() >= box.sizeHint().width() + room
+        assert dlg.table.columnWidth(1) >= box.width()
+    finally:
+        dlg.close()
+
+
 def test_folds_given_one_step_fold_one_at_a_time(qapp):
     """Two folds given the same step folded at once -- it looked like a
     fold starting before the one before it had finished, and a typed step

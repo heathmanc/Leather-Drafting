@@ -5,6 +5,14 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### The step number shows in the 3D builder's table
+* **The Step box on the *Folds* tab is wide enough to read.** It was only
+  as wide as the word Step above it, so its little up and down arrows
+  covered the number. It now has room for two digits beside the arrows,
+  with the number centred.
+
 ## 0.4.30 — 2026-12-10
 
 ### A stitch hole can go on another layer

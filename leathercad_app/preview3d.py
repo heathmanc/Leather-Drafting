@@ -1253,6 +1253,11 @@ class FoldPreviewDialog(QDialog):
             step.setKeyboardTracking(False)     # (read when typed in full)
             step.setToolTip("When it folds: 1 is first. Type a step to move "
                             "the fold there; the others make room")
+            # room for two digits beside its arrows: in a box only as wide
+            # as the word Step above it, the arrows covered the number
+            step.setAlignment(Qt.AlignCenter)
+            step.setMinimumWidth(step.sizeHint().width()
+                                 + step.fontMetrics().horizontalAdvance("00"))
             step.valueChanged.connect(lambda v, r=row: self._set(r, "order",
                                                                  int(v)))
             t.setCellWidget(row, 1, self._own(step, row))

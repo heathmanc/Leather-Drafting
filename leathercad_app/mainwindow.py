@@ -1488,8 +1488,9 @@ class MainWindow(QMainWindow):
     def _tool_hint(self, mode) -> str:
         m = canvas_mod
         hints = {
-            m.SELECT: "Select: click to pick, drag to move, drag a blank area "
-                      "to rubber-band · double-click a shape to edit its nodes",
+            m.SELECT: "Select: click to pick, drag it or the blue square in "
+                      "its middle to move, drag a blank area to rubber-band · "
+                      "double-click a shape to edit its nodes",
             m.RECT: "Rectangle: click a corner, then the opposite one · or "
                     "type the width, Tab, the height, Enter · Esc = Select",
             m.ROUNDED: "Rounded rectangle: click a corner, then the opposite "

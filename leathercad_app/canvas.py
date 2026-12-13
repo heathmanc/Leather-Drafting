@@ -38,6 +38,7 @@ from . import units as U
 from .valueboxes import ValueBoxes
 from .items import (ShapeItem, StitchLineItem, VertexHandle, HoleItem,
                     ResizeHandle, RotateHandle, SelectionRotateHandle,
+                    MoveHandle,
                     DimensionItem, TextItem,
                     bake_text_contours, DOT_PX)
 
@@ -502,6 +503,7 @@ class Canvas(QGraphicsView):
         self.setRubberBandSelectionMode(Qt.IntersectsItemShape)
 
         self._zoom = 3.0  # px per mm
+        self._move_handle = None     # the square that moves the selection
         self._apply_zoom()
 
         self.tool = SELECT
@@ -622,6 +624,8 @@ class Canvas(QGraphicsView):
     def _apply_zoom(self) -> None:
         self.setTransform(QTransform().scale(self._zoom, -self._zoom))
         self._update_cache_modes()
+        if self._move_handle is not None and _alive(self._move_handle):
+            self._move_handle.refresh_visible()
 
     # A piece drawn larger than this on screen (px) paints directly: its
     # device cache would be viewport-sized, and a few of those thrash the
@@ -1711,10 +1715,7 @@ class Canvas(QGraphicsView):
             self._snap_cache = None
             return
         if len(sel) <= 1:
-            self._snap_cache = (self._snap_candidates(exclude=item)
-                                + self._all_intersections(exclude=item))
-            self._build_snap_grid()
-            self._snap_lines = self._guide_lines(exclude=item)
+            self._arm_move_targets(item)
             self._move_src, self._move_src_kind = self._grab_source(
                 item, getattr(item, "_snap_offsets", None),
                 getattr(item, "_snap_offset_kinds", None), press, item.pos())
@@ -1725,10 +1726,7 @@ class Canvas(QGraphicsView):
         # member from the targets so the group can't snap to itself, and drive
         # the members by hand (Qt would otherwise move each by the raw delta,
         # ignoring the snap and distorting the group).
-        self._snap_cache = (self._snap_candidates(exclude=set(sel))
-                            + self._all_intersections(exclude=set(sel)))
-        self._build_snap_grid()
-        self._snap_lines = self._guide_lines(exclude=set(sel))
+        self._arm_move_targets(set(sel))
         leader = item
         members = [it for it in sel if it is not leader]
         lp = leader.pos()
@@ -1757,6 +1755,130 @@ class Canvas(QGraphicsView):
         for m in members:
             m.setFlag(QGraphicsItem.ItemIsMovable, False)
         self._nonmovable_members = list(members)
+
+    def _arm_move_targets(self, exclude) -> None:
+        """Take what a drag can land on, once, without ``exclude`` (the item
+        or the set being dragged)."""
+        self._snap_cache = (self._snap_candidates(exclude=exclude)
+                            + self._all_intersections(exclude=exclude))
+        self._build_snap_grid()
+        self._snap_lines = self._guide_lines(exclude=exclude)
+
+    # -- the square in the middle of the selection (items.MoveHandle) ------
+    def move_box(self, items):
+        """The box whose middle the move handle sits on: that of the pieces,
+        seams, holes and lettering in ``items``. Construction lines count
+        only when there is nothing else -- a slot picked with the long guide
+        drawn through it is held by the slot's centre."""
+        live = [it for it in items if _alive(it)]
+        real = [it for it in live if not (
+            isinstance(it, ShapeItem)
+            and getattr(it.model, "construction", False))]
+        return self._unit_bounds(real or live, bake=False)
+
+    def _show_move_handle(self) -> None:
+        # dimensions follow what they measure: nothing to move by hand
+        items = [it for it in self._selection_with_groups()
+                 if not isinstance(it, DimensionItem)]
+        h = self._move_handle
+        if (h is not None and _alive(h) and items
+                and set(h.items) == set(items)):
+            h.reposition()
+            return
+        self._clear_move_handle()
+        if items:
+            self._move_handle = MoveHandle(items, self)
+            self.scene_obj.addItem(self._move_handle)
+
+    def _clear_move_handle(self) -> None:
+        h, self._move_handle = self._move_handle, None
+        if h is not None and _alive(h) and h.scene() is not None:
+            self.scene_obj.removeItem(h)
+
+    def past_click(self, a: QPointF, b: QPointF) -> bool:
+        """Whether two scene points are further apart on screen than a click
+        wobbles (see _CLICK_SLOP_PX)."""
+        return ((abs(a.x() - b.x()) + abs(a.y() - b.y())) * self._zoom
+                > self._CLICK_SLOP_PX + 1e-6)
+
+    def begin_handle_move(self, handle) -> None:
+        """Arm a move of the whole selection by its middle: a group drag (see
+        begin_move_snap) led by the handle, its centre the one point that
+        snaps."""
+        self._restore_group_movability()
+        self._active_resize = handle       # the grips wait until it's let go
+        self._moved_during_press = False
+        self._snap_held = None
+        self._snap_cache = self._snap_grid = self._snap_lines = None
+        members = [it for it in handle.items if _alive(it)]
+        self._move_src, self._move_src_kind = Vec2(0.0, 0.0), "center"
+        self._move_src_said = True         # (it has its own message)
+        self._group_drag = {
+            "leader": handle,
+            "members": members,
+            "leader_start": QPointF(handle.at.x, handle.at.y),
+            "starts": {id(m): QPointF(m.pos()) for m in members},
+            "offsets": [Vec2(0.0, 0.0)],
+        }
+        if self.snap_to_nodes:
+            self._arm_move_targets(set(members))
+            self.statusMessage.emit(
+                "Moves by its centre: the centre snaps to points and "
+                "construction lines · hold Ctrl to move without snapping")
+
+    def handle_move_to(self, handle, value: QPointF, free: bool = False
+                       ) -> None:
+        """Take the selection's middle to ``value`` (or to what it snaps to,
+        unless ``free``)."""
+        gd = self._group_drag
+        if gd is None or gd["leader"] is not handle:
+            return                         # (the drag was cut off: an undo)
+        if free or not self.snap_to_nodes or self._snap_cache is None:
+            self._snap_held = None
+            self._show_src_marker(None, None)
+            self._hide_snap_marker()
+            pos = value
+            self._drive_group(pos)
+        else:
+            pos = self.snap_move(handle, value)      # (moves them too)
+        handle.place(Vec2(pos.x(), pos.y()))
+        lead = next((m for m in gd["members"] if _alive(m)), None)
+        if lead is not None:
+            self.item_moved(lead)          # reported once, for all of them
+
+    def end_handle_move(self, handle) -> None:
+        self.end_move_snap()
+        if self._active_resize is handle:
+            self._active_resize = None
+        if _alive(handle):
+            handle.reposition()
+
+    def _drive_group(self, to: QPointF) -> None:
+        """Move the members of the group being dragged by as much as its
+        leader moves in going to ``to``."""
+        gd = self._group_drag
+        dx = to.x() - gd["leader_start"].x()
+        dy = to.y() - gd["leader_start"].y()
+        # members' item_moved is suppressed while we drive them: the
+        # leader reports the move once, instead of N status/panel
+        # refreshes per mouse move
+        self._group_driving = True
+        try:
+            for m in gd["members"]:
+                if _alive(m):
+                    st = gd["starts"][id(m)]
+                    m.setPos(st.x() + dx, st.y() + dy)
+        finally:
+            self._group_driving = False
+
+    def _click_through(self, vp) -> None:
+        """A plain click on the move handle: it means the thing under the
+        handle (a slot in the middle of a selected strap), if there is one."""
+        cands = self.pick_candidates(vp, through_grips=True)
+        if cands:
+            self.scene_obj.clearSelection()
+            cands[0].setSelected(True)
+            self.select_group_of(cands[0])
 
     # A round thing grabbed this close (px) to a point on its rim snaps by
     # that point; grabbed anywhere else it snaps by its centre.
@@ -2074,18 +2196,7 @@ class Canvas(QGraphicsView):
             self._show_src_marker(None, None)
             self._show_snap_marker(QPointF(best_target.x, best_target.y), kind)
         if gd is not None:                    # drag the rest of the group along
-            dx = best.x() - gd["leader_start"].x()
-            dy = best.y() - gd["leader_start"].y()
-            # members' item_moved is suppressed while we drive them: the
-            # leader reports the move once, instead of N status/panel
-            # refreshes per mouse move
-            self._group_driving = True
-            try:
-                for m in gd["members"]:
-                    st = gd["starts"][id(m)]
-                    m.setPos(st.x() + dx, st.y() + dy)
-            finally:
-                self._group_driving = False
+            self._drive_group(best)
         return best
 
     # -- snapping while editing nodes ------------------------------------
@@ -3013,7 +3124,12 @@ class Canvas(QGraphicsView):
             pressed_at is not None
             and (event.position().toPoint() - pressed_at).manhattanLength()
             > self._CLICK_SLOP_PX)
+        on_square = isinstance(self.scene_obj.mouseGrabberItem(), MoveHandle)
         super().mouseReleaseEvent(event)
+        if (on_square and event.button() == Qt.LeftButton
+                and not self._moved_during_press
+                and not self._release_dragged):
+            self._click_through(event.position().toPoint())
         if (pend is not None and event.button() == Qt.LeftButton
                 and not self._moved_during_press
                 and not self._release_dragged and _alive(pend)):
@@ -3046,7 +3162,7 @@ class Canvas(QGraphicsView):
                 event.accept()
                 return
             it = self.pick_item(event.position().toPoint())
-            if isinstance(it, (ResizeHandle, RotateHandle)):
+            if isinstance(it, (ResizeHandle, RotateHandle, MoveHandle)):
                 # The selection box's grips sit right on a curve's ends and
                 # extremes -- exactly where you double-click to edit it -- and
                 # are a fixed size on screen, so on a short or flat curve, or
@@ -3055,7 +3171,8 @@ class Canvas(QGraphicsView):
                 # beneath, else to the shape they belong to.
                 under = self.pick_candidates(event.position().toPoint(),
                                              through_grips=True)
-                it = under[0] if under else (it.owner or it)
+                it = (under[0] if under
+                      else getattr(it, "owner", None) or it)
             # double-click a text -> open its edit dialog (string / font / style)
             towner = it
             while towner is not None and not isinstance(towner, TextItem):
@@ -4207,6 +4324,7 @@ class Canvas(QGraphicsView):
         for h in self._resize_handles:
             self.scene_obj.removeItem(h)
         self._resize_handles = []
+        self._clear_move_handle()
         self._active_resize = None
         self._resize_group = []
         self._resize_group_base = None
@@ -4393,6 +4511,8 @@ class Canvas(QGraphicsView):
         for h in self._resize_handles:
             if h is not dragged:
                 h.reposition()
+        if self._move_handle is not None and _alive(self._move_handle):
+            self._move_handle.reposition()
         self.update_dimensions()        # attached dimensions follow the grip
         self.documentChangedSig.emit()
 
@@ -4670,6 +4790,7 @@ class Canvas(QGraphicsView):
         self._align_guides = []
         self._handles = []
         self._resize_handles = []
+        self._move_handle = None
         self._edit_owner = None
         self._group_drag = None
         self._nonmovable_members = []
@@ -7926,10 +8047,12 @@ class Canvas(QGraphicsView):
 
     def _show_selection_rotate(self) -> None:
         """Give a multi-selection (or a group) one rotate grip that turns it
-        all about its centre. A lone shape keeps its own grip."""
+        all about its centre. A lone shape keeps its own grip. And whatever
+        is selected gets the square in its middle that moves it."""
         self._selrot_pending = False
         if self._edit_owner is not None or self._active_resize is not None:
             return
+        self._show_move_handle()
         items = self._rotatable_selection()
         if len(items) < 2:
             return
@@ -7977,6 +8100,8 @@ class Canvas(QGraphicsView):
                 continue
             if _alive(h) and (h.owner is None or _alive(h.owner)):
                 h.reposition()
+        if self._move_handle is not None and _alive(self._move_handle):
+            self._move_handle.reposition()
 
     def refresh_item(self, item) -> None:
         if item is None or not _alive(item):
@@ -9048,7 +9173,7 @@ class Canvas(QGraphicsView):
     # item whose drawn line or hole is NEAREST the pointer (ties to the top
     # one), and Alt+click steps on to the next item under the pointer.
     _PICKABLE = (ShapeItem, StitchLineItem, HoleItem, TextItem, DimensionItem)
-    _GRIPS = (VertexHandle, ResizeHandle, RotateHandle)
+    _GRIPS = (VertexHandle, ResizeHandle, RotateHandle, MoveHandle)
 
     @staticmethod
     def _seg_dist(px, py, ax, ay, bx, by) -> float:
@@ -9146,7 +9271,13 @@ class Canvas(QGraphicsView):
         the drag) and put back."""
         vp = event.position().toPoint()
         self._press_vp = QPoint(vp)        # a click or a drag? (the release)
-        cands = self.pick_candidates(vp)
+        # Ctrl / Shift / Alt pick among the things drawn here: the square in
+        # the middle of the selection doesn't stand in the way of that
+        past = (bool(event.modifiers() & (Qt.ControlModifier
+                                          | Qt.ShiftModifier
+                                          | Qt.AltModifier))
+                and isinstance(next(iter(self.items(vp)), None), MoveHandle))
+        cands = self.pick_candidates(vp, through_grips=past)
         if (len(cands) > 1 and not cands[0].isSelected()
                 and not event.modifiers() & (Qt.ControlModifier
                                              | Qt.ShiftModifier

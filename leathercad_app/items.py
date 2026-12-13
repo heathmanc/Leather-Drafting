@@ -2205,6 +2205,122 @@ class SelectionRotateHandle(RotateHandle):
         QTimer.singleShot(0, self.canvas._refresh_resize_handles)
 
 
+class MoveHandle(QGraphicsItem):
+    """The filled square in the middle of the selection: drag it and
+    everything selected moves together, with that middle -- the exact centre
+    of the selection's box -- the point that snaps. (Dragged by its outline,
+    a piece snaps by whichever of its points was nearest the press.)
+
+    The move itself is the canvas's (begin_handle_move / handle_move_to);
+    a plain click on the square goes to whatever is under it."""
+
+    SIZE = 4.5      # px, half its side (ignores view transform)
+    MIN_BOX_PX = 16.0   # a selection smaller than this on screen has none: it
+    #                     would cover the piece, which is as easy to grab
+
+    def __init__(self, items, canvas):
+        super().__init__()
+        self.items = list(items)
+        self.canvas = canvas
+        self.at = Vec2(0.0, 0.0)         # the centre, exactly
+        self._box_mm = 0.0               # the longer side of the box
+        self._press = None               # where the drag began (scene)
+        self._from = None                # ...and the centre then
+        self._dragging = False
+        self._reposition_pending = False
+        self.setFlags(QGraphicsItem.ItemIgnoresTransformations)
+        self.setZValue(2101)             # over the resize grips
+        self.setCursor(Qt.SizeAllCursor)
+        self._do_reposition()
+
+    def reposition(self) -> None:
+        # many items each report their own move during a drag: measure the
+        # selection once per event-loop turn rather than once per item
+        if len(self.items) == 1:
+            self._do_reposition()
+        elif not self._reposition_pending:
+            self._reposition_pending = True
+            QTimer.singleShot(0, self._do_reposition)
+
+    def _do_reposition(self) -> None:
+        self._reposition_pending = False
+        if not _alive(self) or self._press is not None:
+            return
+        box = self.canvas.move_box(self.items)
+        self._box_mm = (0.0 if box is None
+                        else max(box[2] - box[0], box[3] - box[1]))
+        if box is not None:
+            self.place(Vec2((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0))
+        self.refresh_visible()
+
+    def place(self, at: Vec2) -> None:
+        self.at = at
+        self.setPos(at.x, at.y)
+
+    def refresh_visible(self) -> None:
+        """Hide it while the selection is tiny on screen (after a zoom too)."""
+        if self._press is None:
+            self.setVisible(self._box_mm * self.canvas._zoom
+                            >= self.MIN_BOX_PX)
+
+    def boundingRect(self) -> QRectF:
+        s = self.SIZE + 2
+        return QRectF(-s, -s, 2 * s, 2 * s)
+
+    def shape(self):
+        p = QPainterPath()
+        s = self.SIZE + 1.5
+        p.addRect(QRectF(-s, -s, 2 * s, 2 * s))
+        return p
+
+    def paint(self, painter, option, widget=None):
+        s = self.SIZE
+        blue = QColor(30, 110, 220)
+        if self._dragging:
+            # hollow on the move: what it lands on shows through it
+            painter.setPen(QPen(blue, 1))
+            painter.setBrush(Qt.NoBrush)
+        else:
+            painter.setPen(QPen(QColor(255, 255, 255), 1))
+            painter.setBrush(QBrush(blue))
+        painter.drawRect(QRectF(-s, -s, 2 * s, 2 * s))
+
+    # -- manual drag ------------------------------------------------------
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            event.ignore()      # right-click: the context menu
+            return
+        self._do_reposition()            # (a pending one would come too late)
+        self._press = event.scenePos()
+        self._from = self.at
+        self._dragging = False
+        self.canvas.begin_handle_move(self)
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._press is None:
+            return
+        if not self._dragging:
+            # a click that wobbles is still a click: nothing moves until the
+            # pointer is clearly dragged
+            if not self.canvas.past_click(event.scenePos(), self._press):
+                return
+            self._dragging = True
+            self.update()
+        d = event.scenePos() - self._press
+        self.canvas.handle_move_to(
+            self, QPointF(self._from.x + d.x(), self._from.y + d.y()),
+            free=bool(event.modifiers() & Qt.ControlModifier))
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._press = None
+        self._dragging = False
+        self.canvas.end_handle_move(self)
+        self.update()
+        event.accept()
+
+
 class NodeRef:
     """One editable node: its world position + a setter that takes a new world
     point and writes it back to the model (converting to local)."""

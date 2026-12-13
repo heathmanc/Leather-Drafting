@@ -166,7 +166,7 @@ def test_a_drag_a_snap_held_still_does_not_select_what_is_behind(qapp):
     win, c = _rig(qapp, slot, across, mark, beside, centre=(0.0, 0.0))
     try:
         _select(c, slot, across)
-        press = (0.0, 0.05)
+        press = (1.0, 0.05)          # clear of the square in the middle
         vp = c.mapFromScene(QPointF(*press))
         assert c._item_model(c.pick_candidates(vp)[0]) is beside
         _send(c, QEvent.MouseButtonPress, *press)

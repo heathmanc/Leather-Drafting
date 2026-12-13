@@ -5,6 +5,22 @@ Downloads are on [stitch-hero.com](https://stitch-hero.com) and the
 Windows and macOS builds ship with every release from 0.4.16 on (before it,
 a macOS build was made only for some).
 
+## Unreleased
+
+### A square in the middle moves the selection
+* **Whatever is selected has a filled blue square at its centre: drag it and
+  everything selected moves.** One piece, a group, or several things picked
+  together. The exact centre is what snaps, onto points and construction
+  lines, so centring a slot on a guide no longer depends on where you
+  grabbed it. Hold Ctrl as you drag to move without snapping.
+* **Construction lines don't pull the square off centre.** With a slot and
+  the line through it selected, it sits at the slot's centre. With only
+  construction lines selected, it sits at theirs.
+* **Dragging by the outline works as before**, snapping by the corner, end
+  or midpoint nearest where you grabbed. A plain click on the square picks
+  whatever is under it, and the square hides while the selection is tiny on
+  screen.
+
 ## 0.4.34 — 2026-12-10
 
 ### Centring on construction lines lands exactly
